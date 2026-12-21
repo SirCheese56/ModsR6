@@ -21,6 +21,11 @@ local Config = {
     LaunchHeight = 6.0
     BombCountdown = 5
     AirstrikeBlasts = 6
+    KeyDebounce = 0.4
+    FlashDistance = 1.2
+    FlashScreen = true
+    FlashHold = 1.0
+    FlashFade = 2.5
     EspSeconds = 10.0
     MirrorExplosions = true
     NetDebug = true
@@ -28,25 +33,16 @@ local Config = {
     EspBoxes = true
 }
 
-local Keys = {
-    mysterynade = "F5"
-    randomgun = "F6"
-    flash = "F7"
-    heal = "F9"
-    onehp = "F10"
-    slow = "F11"
-    zoomies = "F12"
-    launch = "Insert"
-    blackout = "Home"
-    disco = "Pageup"
-    hudoff = "Pagedown"
-    noreload = "End"
-    smokeparty = "["
-    airstrike = "]"
-    bomb = ";"
-    teleport = "'"
-    esp = "/"
-    blindenemies = "-"
+local KeyOrder = ["F5", "F6", "F7", "F9", "F10", "F11", "F12"]
+
+local Singles = {
+    F5 = "mysterynade"
+    F6 = "randomgun"
+    F7 = "flash"
+    F9 = "heal"
+    F10 = "airstrike"
+    F11 = "onehp"
+    F12 = "zoomies"
 }
 
 local Labels = {
@@ -236,6 +232,12 @@ local function HeadOf(Ent) {
     return Ent.Origin + (Ent.Up * 1.4)
 }
 
+local function FaceOf(Player, Ent) {
+    local Dir = Ent.Forward
+    try { if (Player && Player.Forward) Dir = Player.Forward } catch (e) {}
+    return HeadOf(Ent) + (Dir * Config.FlashDistance)
+}
+
 local function Explode(Pos, Type) {
     print("[TT] explosion " + Type)
     Game.CreateExplosion(Pos, Type)
@@ -245,6 +247,17 @@ local function ExplodeFor(Player, Pos, Type) {
     Explode(Pos, Type)
     if (Config.MirrorExplosions && Player && !IsMe(Player) && (Type in MirrorSafe))
         SendTo(Player, { Type = "boom", X = Pos.x, Y = Pos.y, Z = Pos.z, Kind = Type })
+}
+
+local function StartFlashScreen() {
+    if (!Config.FlashScreen) return
+    StartTimed("flashfx", Config.FlashHold + Config.FlashFade)
+}
+
+local function FlashScreenFor(Player) {
+    if (!Player) return
+    if (IsMe(Player)) StartFlashScreen()
+    else SendTo(Player, { Type = "flashfx" })
 }
 
 local Scheduled = []
@@ -265,48 +278,83 @@ local function RunScheduled() {
 
 local GunSwaps = {}
 local PendingGuns = {}
+local WantGuns = {}
+
+local function GunReady(Player) {
+    local Ent = ValidEntity(Player)
+    if (!Ent) return false
+    local Ok = false
+    try {
+        local W = Player.Weapon
+        Ok = W != null && !W.IsReloading && Ent.DamageComponent.Health > 20
+    } catch (e) { Ok = false }
+    return Ok
+}
 
 local function QueueGun(Player, NewID) {
     local Key = Player.PlayerID.tostring()
+    if (Key in PendingGuns) return true
+    if (!GunReady(Player)) return false
     print("[TT] gun " + Player.PrimaryID + " -> " + NewID + " for " + Player.Name)
     Player.ItemSlotRemove(eItemSlot.Primary)
     PendingGuns[Key] <- { Player = Player, ID = NewID, Wait = Timer(true) }
     if (!IsMe(Player)) SendTo(Player, { Type = "gun", ID = NewID.tostring() })
+    return true
 }
 
 local LocalGun = null
 
 local function MirrorGun(IDText) {
-    local Me = Game.GetLocalPlayer()
-    if (!ValidEntity(Me)) return
-    Me.ItemSlotRemove(eItemSlot.Primary)
-    LocalGun = { ID = IDText.tointeger(), Wait = Timer(true) }
+    if (LocalGun && LocalGun.Removed) return
+    LocalGun = { ID = IDText.tointeger(), Wait = Timer(true), Removed = false, Age = Timer(true) }
 }
 
 local function RunLocalGun() {
-    if (!LocalGun || LocalGun.Wait.ElapsedTime() < 0.1) return
+    if (!LocalGun) return
     local Me = Game.GetLocalPlayer()
-    if (ValidEntity(Me)) Me.ItemSlotApply(eItemSlot.Primary, LocalGun.ID)
-    LocalGun = null
+    if (!LocalGun.Removed) {
+        if (LocalGun.Age.ElapsedTime() > 3.0) { LocalGun = null; return }
+        if (!GunReady(Me)) return
+        Me.ItemSlotRemove(eItemSlot.Primary)
+        LocalGun.Removed = true
+        LocalGun.Wait = Timer(true)
+        return
+    }
+    if (LocalGun.Wait.ElapsedTime() < 0.1) return
+    if (ValidEntity(Me)) { Me.ItemSlotApply(eItemSlot.Primary, LocalGun.ID); LocalGun = null }
+    else if (LocalGun.Wait.ElapsedTime() > 5.0) LocalGun = null
 }
 
 local function RandomGun(Player) {
     if (!ValidEntity(Player)) return
     local Key = Player.PlayerID.tostring()
-    if (Key in PendingGuns) return
-    if (!(Key in GunSwaps)) GunSwaps[Key] <- { Player = Player, Original = Player.PrimaryID, T = Timer(true) }
-    else GunSwaps[Key].T = Timer(true)
-    QueueGun(Player, RandomPick(PrimaryIDs))
+    WantGuns[Key] <- { Player = Player, T = Timer(true) }
 }
 
 local function RunGuns() {
     local Done = []
     foreach (Key, P in PendingGuns) {
         if (P.Wait.ElapsedTime() < 0.1) continue
-        if (ValidEntity(P.Player)) P.Player.ItemSlotApply(eItemSlot.Primary, P.ID)
-        Done.append(Key)
+        if (ValidEntity(P.Player)) {
+            P.Player.ItemSlotApply(eItemSlot.Primary, P.ID)
+            Done.append(Key)
+        } else if (P.Wait.ElapsedTime() > 5.0) Done.append(Key)
     }
     foreach (Key in Done) PendingGuns.rawdelete(Key)
+
+    local Started = []
+    foreach (Key, W in WantGuns) {
+        if (Key in PendingGuns) continue
+        if (W.T.ElapsedTime() > 3.0) { Started.append(Key); continue }
+        if (!GunReady(W.Player)) continue
+        local Original = (Key in GunSwaps) ? GunSwaps[Key].Original : W.Player.PrimaryID
+        if (QueueGun(W.Player, RandomPick(PrimaryIDs))) {
+            if (Key in GunSwaps) GunSwaps[Key].T = Timer(true)
+            else GunSwaps[Key] <- { Player = W.Player, Original = Original, T = Timer(true) }
+            Started.append(Key)
+        }
+    }
+    foreach (Key in Started) WantGuns.rawdelete(Key)
 
     local Restore = []
     foreach (Key, S in GunSwaps) {
@@ -314,8 +362,7 @@ local function RunGuns() {
     }
     foreach (Key in Restore) {
         local S = GunSwaps[Key]
-        GunSwaps.rawdelete(Key)
-        if (ValidEntity(S.Player)) QueueGun(S.Player, S.Original)
+        if (!ValidEntity(S.Player) || QueueGun(S.Player, S.Original)) GunSwaps.rawdelete(Key)
     }
 }
 
@@ -326,7 +373,8 @@ local function HostDo(Player, Effect) {
     if (Effect == "onehp" || Effect == "heal") {
         SetHealth(Player, Effect)
     } else if (Effect == "flash") {
-        ExplodeFor(Player, HeadOf(Ent), Boom.Flash)
+        ExplodeFor(Player, FaceOf(Player, Ent), Boom.Flash)
+        FlashScreenFor(Player)
     } else if (Effect == "nitro") {
         ExplodeFor(Player, FeetOf(Ent), Boom.NitroCell)
     } else if (Effect == "mysterynade") {
@@ -351,10 +399,10 @@ local function HostDo(Player, Effect) {
         foreach (Other in Game.GetPlayerList()) {
             if (!Other || Other == Player || Other.Team == Player.Team) continue
             local OtherEnt = ValidEntity(Other)
-            if (OtherEnt && Count < 20) { ExplodeFor(Other, HeadOf(OtherEnt), Boom.Flash); Count++ }
+            if (OtherEnt && Count < 20) { ExplodeFor(Other, FaceOf(Other, OtherEnt), Boom.Flash); FlashScreenFor(Other); Count++ }
         }
         foreach (AIEnt in Game.GetAIList()) {
-            if (AIEnt && AIEnt.IsValid && Count < 20) { Explode(HeadOf(AIEnt), Boom.Flash); Count++ }
+            if (AIEnt && AIEnt.IsValid && Count < 20) { Explode(FaceOf(null, AIEnt), Boom.Flash); Count++ }
         }
         print("[TT] flashed " + Count + " enemies")
     }
@@ -640,6 +688,8 @@ local function OnNetwork(Name, Table, Sender) {
         LocalDo(Table.Effect)
     } else if (Table.Type == "boom") {
         Explode(Vector3(Table.X, Table.Y, Table.Z), Table.Kind)
+    } else if (Table.Type == "flashfx") {
+        StartFlashScreen()
     } else if (Table.Type == "gun") {
         MirrorGun(Table.ID)
     } else if (Table.Type == "ack") {
@@ -649,6 +699,14 @@ local function OnNetwork(Name, Table, Sender) {
     }
 }
 
+local LastKey = {}
+
+local function OnGiftKey(Key) {
+    if (Key in LastKey && LastKey[Key].ElapsedTime() < Config.KeyDebounce) return
+    LastKey[Key] <- Timer(true)
+    if (Key in Singles) Trigger(Singles[Key])
+}
+
 local DiscoTimer = Timer(true)
 local HealthTimer = Timer(true)
 
@@ -656,7 +714,17 @@ local function UpdateScreen() {
     local Size = Renderer.DisplaySize()
     Shade.Size = Size
 
-    if (IsTimed("blackout")) {
+    if (IsTimed("flashfx")) {
+        local Gone = Timed["flashfx"].T.ElapsedTime()
+        if (Gone >= Config.FlashHold + Config.FlashFade) { StopTimed("flashfx"); Shade.Active = false }
+        else {
+            local A = 255
+            if (Gone > Config.FlashHold) A = (255 * (1.0 - (Gone - Config.FlashHold) / Config.FlashFade)).tointeger()
+            if (A < 0) A = 0
+            Shade.Color = Color.RGB(255, 255, 255, A)
+            Shade.Active = true
+        }
+    } else if (IsTimed("blackout")) {
         if (TimedOver("blackout")) { StopTimed("blackout"); Shade.Active = false }
         else { Shade.Color = Color.RGB(0, 0, 0, 255); Shade.Active = true }
     } else if (IsTimed("disco")) {
@@ -737,6 +805,7 @@ local function ResetAll() {
     MaxHealthSeen = {}
     NoReload = null
     BombState = null
+    WantGuns = {}
     Shade.Active = false
     BannerText.Active = false
     try { Game.SetIsUIDisabled(false) } catch (e) {}
@@ -750,8 +819,8 @@ local function OnRoundStart(WorldID) {
     }
 }
 
-local function MakeTrigger(Effect) {
-    return function() { Trigger(Effect) }
+local function MakeKeyHandler(Key) {
+    return function() { OnGiftKey(Key) }
 }
 
 local function MakeCommand(Effect) {
@@ -759,7 +828,7 @@ local function MakeCommand(Effect) {
 }
 
 local function CmdGifts(Args) {
-    foreach (Effect, Key in Keys) print("[TT] " + Key + " = " + Effect + " (" + Labels[Effect] + ")")
+    foreach (Key in KeyOrder) if (Key in Singles) print("[TT] " + Key + " = " + Labels[Singles[Key]])
 }
 
 local function CmdFriend(Args) {
@@ -794,7 +863,7 @@ AddCallback_Update(Tick)
 AddCallback_NetworkTable(OnNetwork)
 AddCallback_RoundStart(OnRoundStart)
 
-foreach (Effect, Key in Keys) RegisterCommand(MakeCommand(Effect), "tt_" + Effect, "", "Gift: " + Labels[Effect])
+foreach (Effect, Label in Labels) RegisterCommand(MakeCommand(Effect), "tt_" + Effect, "", "Gift: " + Label)
 RegisterCommand(CmdGifts, "tt_gifts", "", "List gift keys")
 RegisterCommand(CmdFriend, "tt_friend", "<effect> [name]", "Host only: hit another player with an effect")
 RegisterCommand(CmdExplode, "tt_explode", "<number>", "Spawn explosion type N in front of you")
@@ -802,7 +871,7 @@ RegisterCommand(CmdNetTest, "tt_nettest", "", "Client only: check messages reach
 RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
 
 if (Config.GiftKeys) {
-    foreach (Effect, Key in Keys) RegisterKeybind(Key, MakeTrigger(Effect))
+    foreach (Key in KeyOrder) RegisterKeybind(Key, MakeKeyHandler(Key))
 }
 
 print("TikTok Chaos 2 loaded - type tt_gifts for the key list")
