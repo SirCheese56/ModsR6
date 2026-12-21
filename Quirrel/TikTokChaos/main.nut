@@ -366,6 +366,43 @@ local function RunGuns() {
     }
 }
 
+local HostGod = {}
+local GodTimer = Timer(true)
+
+local function ClampHp(Value) {
+    if (Value < 1) Value = 1
+    if (Value > 2000000000) Value = 2000000000
+    return Value + 20
+}
+
+local function HostSetHp(Player, Value) {
+    local Ent = ValidEntity(Player)
+    if (!Ent) return
+    Ent.DamageComponent.Health = ClampHp(Value)
+    print("[TT] " + Player.Name + " hp set to " + Value)
+    Notify(Player.Name + " now has " + Value + " HP")
+}
+
+local function HostSetGod(Player, Value) {
+    local Key = Player.PlayerID.tostring()
+    if (Value <= 0) {
+        if (Key in HostGod) HostGod.rawdelete(Key)
+        Notify(Player.Name + " god mode off")
+        return
+    }
+    HostGod[Key] <- { Player = Player, Value = ClampHp(Value) }
+    HostSetHp(Player, Value)
+    Notify(Player.Name + " god mode on (" + Value + " HP)")
+}
+
+local function RunHostGod() {
+    if (!GodTimer.HasElapsed(0.2)) return
+    foreach (Key, G in HostGod) {
+        local Ent = ValidEntity(G.Player)
+        if (Ent && Ent.DamageComponent.Health < G.Value) Ent.DamageComponent.Health = G.Value
+    }
+}
+
 local function HostDo(Player, Effect) {
     local Ent = ValidEntity(Player)
     if (!Ent) return
@@ -672,7 +709,11 @@ local function OnNetwork(Name, Table, Sender) {
     NetLog("got " + Table.Type + " from " + (Sender ? Sender.Name : "?"))
     local Host = Game.IsHost()
 
-    if (Host && Table.Type == "req") {
+    if (Host && Table.Type == "sethp") {
+        HostSetHp(Sender, Table.Value.tointeger())
+    } else if (Host && Table.Type == "god") {
+        HostSetGod(Sender, Table.Value.tointeger())
+    } else if (Host && Table.Type == "req") {
         if (Table.Effect in HostEffects) HostDo(Sender, Table.Effect)
         SendTo(Sender, { Type = "ack", Effect = Table.Effect })
     } else if (Host && Table.Type == "mob") {
@@ -785,6 +826,7 @@ local function Tick() {
         RunGuns()
         RunHostMob()
         RunHostNoReload()
+        RunHostGod()
     }
     RunLocalGun()
     UpdateScreen()
@@ -845,6 +887,26 @@ local function CmdExplode(Args) {
     Explode(Ent.Origin + (Ent.Forward * 4.0) + (Ent.Up * 0.2), Args[0].tointeger())
 }
 
+local function HpCommand(Args, Kind, Usage) {
+    if (Args.len() < 1) { print("[TT] usage: " + Usage); return }
+    local Value = 0
+    try { Value = Args[0].tointeger() } catch (e) { print("[TT] not a number: " + Args[0]); return }
+    if (Args.len() > 1) {
+        if (!Game.IsHost()) { print("[TT] only the host can set someone else's hp"); return }
+        local Target = FindPlayer(Args[1])
+        if (!Target) { print("[TT] no player found"); return }
+        if (Kind == "god") HostSetGod(Target, Value) else HostSetHp(Target, Value)
+        return
+    }
+    if (Game.IsHost()) {
+        local Me = Game.GetLocalPlayer()
+        if (Kind == "god") HostSetGod(Me, Value) else HostSetHp(Me, Value)
+    } else SendTo(null, { Type = Kind, Value = Value.tostring() })
+}
+
+local function CmdHp(Args) { HpCommand(Args, "sethp", "tt_hp <amount> [name]") }
+local function CmdGod(Args) { HpCommand(Args, "god", "tt_god <amount, 0 = off> [name]") }
+
 local function CmdNetTest(Args) {
     if (Game.IsHost()) { print("[TT net] you are the host, run this on a client"); return }
     SendTo(null, { Type = "ping", Sent = EngineTime() })
@@ -867,6 +929,8 @@ foreach (Effect, Label in Labels) RegisterCommand(MakeCommand(Effect), "tt_" + E
 RegisterCommand(CmdGifts, "tt_gifts", "", "List gift keys")
 RegisterCommand(CmdFriend, "tt_friend", "<effect> [name]", "Host only: hit another player with an effect")
 RegisterCommand(CmdExplode, "tt_explode", "<number>", "Spawn explosion type N in front of you")
+RegisterCommand(CmdHp, "tt_hp", "<amount> [name]", "Set HP (e.g. tt_hp 100000)")
+RegisterCommand(CmdGod, "tt_god", "<amount> [name]", "Keep HP topped up at amount; tt_god 0 turns it off")
 RegisterCommand(CmdNetTest, "tt_nettest", "", "Client only: check messages reach the host and come back")
 RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
 
