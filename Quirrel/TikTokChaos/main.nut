@@ -895,13 +895,16 @@ local function HpCommand(Args, Kind, Usage) {
         if (!Game.IsHost()) { print("[TT] only the host can set someone else's hp"); return }
         local Target = FindPlayer(Args[1])
         if (!Target) { print("[TT] no player found"); return }
-        if (Kind == "god") HostSetGod(Target, Value) else HostSetHp(Target, Value)
+        if (Kind == "god") HostSetGod(Target, Value)
+        else HostSetHp(Target, Value)
         return
     }
     if (Game.IsHost()) {
         local Me = Game.GetLocalPlayer()
-        if (Kind == "god") HostSetGod(Me, Value) else HostSetHp(Me, Value)
-    } else SendTo(null, { Type = Kind, Value = Value.tostring() })
+        if (Kind == "god") HostSetGod(Me, Value)
+        else HostSetHp(Me, Value)
+    }
+    else SendTo(null, { Type = Kind, Value = Value.tostring() })
 }
 
 local function CmdHp(Args) { HpCommand(Args, "sethp", "tt_hp <amount> [name]") }
