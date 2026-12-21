@@ -1,0 +1,808 @@
+local { Game, Renderer } = require("HeatedMetal")
+local math = require("math")
+
+local Config = {
+    GiftKeys = true
+    Notifications = true
+    Banner = true
+    AllowLethal = true
+
+    HealAmount = 100
+    OneHPValue = 21
+    RandomGunSeconds = 30.0
+    SlowSeconds = 15.0
+    SlowMobility = 50
+    ZoomiesSeconds = 15.0
+    ZoomiesMobility = 200
+    NoReloadSeconds = 30.0
+    BlackoutSeconds = 5.0
+    DiscoSeconds = 8.0
+    HudOffSeconds = 20.0
+    LaunchHeight = 6.0
+    BombCountdown = 5
+    AirstrikeBlasts = 6
+    EspSeconds = 10.0
+    MirrorExplosions = true
+    NetDebug = true
+    EspNames = true
+    EspBoxes = true
+}
+
+local Keys = {
+    mysterynade = "F5"
+    randomgun = "F6"
+    flash = "F7"
+    heal = "F9"
+    onehp = "F10"
+    slow = "F11"
+    zoomies = "F12"
+    launch = "Insert"
+    blackout = "Home"
+    disco = "Pageup"
+    hudoff = "Pagedown"
+    noreload = "End"
+    smokeparty = "["
+    airstrike = "]"
+    bomb = ";"
+    teleport = "'"
+    esp = "/"
+    blindenemies = "-"
+}
+
+local Labels = {
+    mysterynade = "MYSTERY NADE"
+    randomgun = "RANDOM GUN"
+    flash = "FLASHBANG"
+    heal = "HEALED"
+    onehp = "1 HP"
+    slow = "SLOW MO"
+    zoomies = "ZOOMIES"
+    launch = "YEET"
+    blackout = "LIGHTS OUT"
+    disco = "DISCO"
+    hudoff = "NO HUD"
+    noreload = "NO RELOADING"
+    smokeparty = "SMOKE PARTY"
+    airstrike = "AIRSTRIKE"
+    bomb = "BOMB"
+    teleport = "TELEPORT"
+    esp = "WALLHACK"
+    blindenemies = "BLIND THE ENEMY"
+}
+
+local HostEffects = {
+    mysterynade = true
+    randomgun = true
+    flash = true
+    heal = true
+    onehp = true
+    smokeparty = true
+    airstrike = true
+    nitro = true
+    blindenemies = true
+}
+
+local Boom = {
+    NitroCell = 0
+    Impact = 1
+    Smoke = 2
+    SmokeSnowball = 3
+    HardBreachCharge = 5
+    Gas = 9
+    Flash = 10
+    Dazzler = 11
+    ConcussionMine = 12
+    ContactGrenade = 14
+    ClusterCharge = 15
+}
+
+local SafeNades = [Boom.Smoke, Boom.SmokeSnowball, Boom.Gas, Boom.Flash, Boom.Dazzler, Boom.ConcussionMine]
+local LethalNades = [Boom.Impact, Boom.HardBreachCharge, Boom.ContactGrenade, Boom.NitroCell]
+local MirrorSafe = {}
+foreach (T in SafeNades) MirrorSafe[T] <- true
+
+local PrimaryIDs = [
+    0x8780333867, 0x8780333868, 0x878033386D, 0x878033386E, 0x8780333870,
+    0x8780333871, 0x8780333872, 0x8780333873, 0x878033387C, 0x878033387D,
+    0x8780333882, 0x8780333883, 0x8780333886, 0x8780333890, 0x8780333899,
+    0x878033389C, 0x878033389F, 0x87803338B0, 0x87803338B6, 0x9070653F8B,
+    0x87803338C3, 0x87803338CE, 0x87803338D1, 0x878033386A, 0x878033386B,
+    0x8780333874, 0x8780333880, 0x8780333884, 0x878033388D, 0x8780333896,
+    0x87803338A0, 0x87803338A1, 0x87803338A2, 0x87803338A3, 0x87803338A4,
+    0x87803338A6, 0x87803338A9, 0x87803338AE, 0x87803338B1, 0x87803338B9,
+    0x87803338CA, 0x87803338CF, 0x87803338D2, 0x8780333869, 0x878033386F,
+    0x8CDA3E2A58, 0x8780333888, 0x87803338CB, 0x8780333865, 0x878033387E,
+    0x8780333861, 0x87803338A5, 0x87803338A7, 0x87803338C5, 0x878033386C,
+    0x8780333877, 0x87803338CD, 0x8780333885, 0x878033388B, 0x8780333895,
+    0x878033389B, 0x87803338B8, 0x87803338BB, 0x87803338BD, 0x87803338BC,
+    0x87803338C1, 0x87803338C2, 0x87803338C7, 0x87803338C9
+]
+
+local NetName = "TikTokChaos"
+local LastTick = 0.0
+
+local function Notify(Text) {
+    if (Config.Notifications) Game.AddNotification(Text, eTeamColor.Color0)
+}
+
+local function NotifyAll(Text) {
+    if (Config.Notifications) Game.AddNotification(Text, eTeamColor.Color0, true)
+}
+
+local function ValidEntity(Player) {
+    if (!Player) return null
+    local Ent = Player.Entity
+    if (!Ent || !Ent.IsValid) return null
+    return Ent
+}
+
+local function RandomPick(Arr) {
+    return Arr[RandomInt(Arr.len() - 1)]
+}
+
+local function NetLog(Text) {
+    if (Config.NetDebug) print("[TT net] " + Text)
+}
+
+local function IsMe(Player) {
+    local Me = Game.GetLocalPlayer()
+    return Player && Me && Player == Me
+}
+
+local function SendTo(Player, Table) {
+    NetLog("send " + Table.Type + " to " + (Player ? Player.Name : "host"))
+    if (Player) SendNetworkTable(NetName, Table, Player)
+    else SendNetworkTable(NetName, Table)
+}
+
+local Screen = Renderer.CreateOverlay()
+Screen.Active = true
+local Shade = Screen.Rectangle(Vector2(0, 0), Vector2(1920, 1080), 0.0)
+Shade.Filled = true
+Shade.Active = false
+local BannerText = Screen.Text("", Vector2(960, 260))
+BannerText.Centered = true
+BannerText.Scale = 3.0
+BannerText.Color = Color.RGB(255, 255, 255, 255)
+BannerText.Active = false
+local BannerTimer = Timer(true)
+local BannerSeconds = 0.0
+
+local function ShowBanner(Text, Seconds) {
+    if (!Config.Banner) return
+    local Size = Renderer.DisplaySize()
+    BannerText.Position = Vector2(Size.x * 0.5, Size.y * 0.24)
+    BannerText.Text = Text
+    BannerText.Active = true
+    BannerTimer = Timer(true)
+    BannerSeconds = Seconds
+}
+
+local Timed = {}
+
+local function StartTimed(Name, Seconds) {
+    Timed[Name] <- { T = Timer(true), Secs = Seconds }
+}
+
+local function IsTimed(Name) {
+    return Name in Timed
+}
+
+local function TimedOver(Name) {
+    return (Name in Timed) && Timed[Name].T.ElapsedTime() >= Timed[Name].Secs
+}
+
+local function StopTimed(Name) {
+    if (Name in Timed) Timed.rawdelete(Name)
+}
+
+local MaxHealthSeen = {}
+
+local function TrackMaxHealth() {
+    foreach (Player in Game.GetPlayerList()) {
+        local Ent = ValidEntity(Player)
+        if (!Ent) continue
+        local H = Ent.DamageComponent.Health
+        local Key = Player.PlayerID.tostring()
+        if (!(Key in MaxHealthSeen) || H > MaxHealthSeen[Key]) MaxHealthSeen[Key] <- H
+    }
+}
+
+local function SetHealth(Player, Effect) {
+    local Ent = ValidEntity(Player)
+    if (!Ent) return
+    local Dmg = Ent.DamageComponent
+    if (Effect == "onehp") {
+        Dmg.Health = Config.OneHPValue
+        NotifyAll(Player.Name + " is on 1 HP!")
+        return
+    }
+    local Key = Player.PlayerID.tostring()
+    local Cap = (Key in MaxHealthSeen) ? MaxHealthSeen[Key] : 0
+    if (Cap < 120) Cap = 120
+    if (Cap < Dmg.Health) Cap = Dmg.Health
+    local Target = Dmg.Health + Config.HealAmount
+    if (Target > Cap) Target = Cap
+    print("[TT] heal " + Player.Name + ": " + Dmg.Health + " -> " + Target + " (cap " + Cap + ")")
+    Dmg.Health = Target
+    NotifyAll(Player.Name + " got healed!")
+}
+
+local function FeetOf(Ent) {
+    return Ent.Origin + (Ent.Up * 0.2)
+}
+
+local function HeadOf(Ent) {
+    return Ent.Origin + (Ent.Up * 1.4)
+}
+
+local function Explode(Pos, Type) {
+    print("[TT] explosion " + Type)
+    Game.CreateExplosion(Pos, Type)
+}
+
+local function ExplodeFor(Player, Pos, Type) {
+    Explode(Pos, Type)
+    if (Config.MirrorExplosions && Player && !IsMe(Player) && (Type in MirrorSafe))
+        SendTo(Player, { Type = "boom", X = Pos.x, Y = Pos.y, Z = Pos.z, Kind = Type })
+}
+
+local Scheduled = []
+
+local function Schedule(Delay, Pos, Type, Player) {
+    Scheduled.append({ T = Timer(true), Delay = Delay, Pos = Pos, Type = Type, Player = Player })
+}
+
+local function RunScheduled() {
+    if (Scheduled.len() == 0) return
+    local Keep = []
+    foreach (S in Scheduled) {
+        if (S.T.ElapsedTime() >= S.Delay) ExplodeFor(S.Player, S.Pos, S.Type)
+        else Keep.append(S)
+    }
+    Scheduled = Keep
+}
+
+local GunSwaps = {}
+local PendingGuns = {}
+
+local function QueueGun(Player, NewID) {
+    local Key = Player.PlayerID.tostring()
+    print("[TT] gun " + Player.PrimaryID + " -> " + NewID + " for " + Player.Name)
+    Player.ItemSlotRemove(eItemSlot.Primary)
+    PendingGuns[Key] <- { Player = Player, ID = NewID, Wait = Timer(true) }
+    if (!IsMe(Player)) SendTo(Player, { Type = "gun", ID = NewID.tostring() })
+}
+
+local LocalGun = null
+
+local function MirrorGun(IDText) {
+    local Me = Game.GetLocalPlayer()
+    if (!ValidEntity(Me)) return
+    Me.ItemSlotRemove(eItemSlot.Primary)
+    LocalGun = { ID = IDText.tointeger(), Wait = Timer(true) }
+}
+
+local function RunLocalGun() {
+    if (!LocalGun || LocalGun.Wait.ElapsedTime() < 0.1) return
+    local Me = Game.GetLocalPlayer()
+    if (ValidEntity(Me)) Me.ItemSlotApply(eItemSlot.Primary, LocalGun.ID)
+    LocalGun = null
+}
+
+local function RandomGun(Player) {
+    if (!ValidEntity(Player)) return
+    local Key = Player.PlayerID.tostring()
+    if (Key in PendingGuns) return
+    if (!(Key in GunSwaps)) GunSwaps[Key] <- { Player = Player, Original = Player.PrimaryID, T = Timer(true) }
+    else GunSwaps[Key].T = Timer(true)
+    QueueGun(Player, RandomPick(PrimaryIDs))
+}
+
+local function RunGuns() {
+    local Done = []
+    foreach (Key, P in PendingGuns) {
+        if (P.Wait.ElapsedTime() < 0.1) continue
+        if (ValidEntity(P.Player)) P.Player.ItemSlotApply(eItemSlot.Primary, P.ID)
+        Done.append(Key)
+    }
+    foreach (Key in Done) PendingGuns.rawdelete(Key)
+
+    local Restore = []
+    foreach (Key, S in GunSwaps) {
+        if (S.T.ElapsedTime() >= Config.RandomGunSeconds && !(Key in PendingGuns)) Restore.append(Key)
+    }
+    foreach (Key in Restore) {
+        local S = GunSwaps[Key]
+        GunSwaps.rawdelete(Key)
+        if (ValidEntity(S.Player)) QueueGun(S.Player, S.Original)
+    }
+}
+
+local function HostDo(Player, Effect) {
+    local Ent = ValidEntity(Player)
+    if (!Ent) return
+
+    if (Effect == "onehp" || Effect == "heal") {
+        SetHealth(Player, Effect)
+    } else if (Effect == "flash") {
+        ExplodeFor(Player, HeadOf(Ent), Boom.Flash)
+    } else if (Effect == "nitro") {
+        ExplodeFor(Player, FeetOf(Ent), Boom.NitroCell)
+    } else if (Effect == "mysterynade") {
+        local Lethal = Config.AllowLethal && RandomInt(3) == 0
+        ExplodeFor(Player, FeetOf(Ent), Lethal ? RandomPick(LethalNades) : RandomPick(SafeNades))
+    } else if (Effect == "smokeparty") {
+        local R = 2.5
+        for (local i = 0; i < 6; i++) {
+            local A = i * 1.0472
+            ExplodeFor(Player, Ent.Origin + (Ent.Right * (R * math.cos(A))) + (Ent.Forward * (R * math.sin(A))) + (Ent.Up * 0.2), Boom.Smoke)
+        }
+    } else if (Effect == "airstrike") {
+        for (local i = 0; i < Config.AirstrikeBlasts; i++) {
+            local Off = (Ent.Right * RandomFloatRange(-4.0, 4.0)) + (Ent.Forward * RandomFloatRange(-4.0, 4.0))
+            local Type = Config.AllowLethal ? Boom.Impact : Boom.Smoke
+            Schedule(0.5 * i, Ent.Origin + Off + (Ent.Up * 0.2), Type, Player)
+        }
+    } else if (Effect == "randomgun") {
+        RandomGun(Player)
+    } else if (Effect == "blindenemies") {
+        local Count = 0
+        foreach (Other in Game.GetPlayerList()) {
+            if (!Other || Other == Player || Other.Team == Player.Team) continue
+            local OtherEnt = ValidEntity(Other)
+            if (OtherEnt && Count < 20) { ExplodeFor(Other, HeadOf(OtherEnt), Boom.Flash); Count++ }
+        }
+        foreach (AIEnt in Game.GetAIList()) {
+            if (AIEnt && AIEnt.IsValid && Count < 20) { Explode(HeadOf(AIEnt), Boom.Flash); Count++ }
+        }
+        print("[TT] flashed " + Count + " enemies")
+    }
+}
+
+local function SendToHost(Effect) {
+    SendTo(null, { Type = "req", Effect = Effect })
+}
+
+local function RunOnHost(Effect) {
+    if (Game.IsHost()) HostDo(Game.GetLocalPlayer(), Effect)
+    else SendToHost(Effect)
+}
+
+local HostMob = {}
+local HostNoReload = {}
+
+local function HostSetMobility(Player, Value, Secs) {
+    local Key = Player.PlayerID.tostring()
+    if (Value == 100) {
+        if (Key in HostMob) HostMob.rawdelete(Key)
+        Player.Mobility = 100
+        return
+    }
+    HostMob[Key] <- { Player = Player, Value = Value, T = Timer(true), Secs = Secs }
+    Player.Mobility = Value
+}
+
+local function RunHostMob() {
+    local Done = []
+    foreach (Key, M in HostMob) {
+        if (!ValidEntity(M.Player)) { Done.append(Key); continue }
+        if (M.T.ElapsedTime() >= M.Secs) { M.Player.Mobility = 100; Done.append(Key) }
+        else if (M.Player.Mobility != M.Value) M.Player.Mobility = M.Value
+    }
+    foreach (Key in Done) HostMob.rawdelete(Key)
+}
+
+local function HostStartNoReload(Player, Secs) {
+    if (!Player || !Player.Weapon) return
+    local Key = Player.PlayerID.tostring()
+    local W = Player.Weapon
+    if (!(Key in HostNoReload)) HostNoReload[Key] <- { Weapon = W, Original = W.AmmoData.ClipCapacity, T = Timer(true), Secs = Secs }
+    else HostNoReload[Key].T = Timer(true)
+    W.AmmoData.ClipCapacity = 1
+}
+
+local function RunHostNoReload() {
+    local Done = []
+    foreach (Key, N in HostNoReload) {
+        if (N.T.ElapsedTime() >= N.Secs) {
+            try { N.Weapon.AmmoData.ClipCapacity = N.Original } catch (e) {}
+            Done.append(Key)
+        }
+    }
+    foreach (Key in Done) HostNoReload.rawdelete(Key)
+}
+
+local function TellHostMobility(Value, Secs) {
+    if (!Game.IsHost()) SendTo(null, { Type = "mob", Value = Value, Secs = Secs })
+}
+
+local function MoveMe(To) {
+    local Me = Game.GetLocalPlayer()
+    if (!Me) return
+    Me.SetOrigin(To)
+    if (!Game.IsHost()) SendTo(null, { Type = "pos", X = To.x, Y = To.y, Z = To.z })
+}
+
+local NoReload = null
+
+local function RestoreReload() {
+    if (!NoReload) return
+    try { NoReload.Weapon.AmmoData.ClipCapacity = NoReload.Original } catch (e) {}
+    NoReload = null
+    StopTimed("noreload")
+}
+
+local function StartNoReload() {
+    local Me = Game.GetLocalPlayer()
+    if (!Me || !Me.Weapon) return
+    local W = Me.Weapon
+    if (NoReload && NoReload.Weapon != W) RestoreReload()
+    if (!NoReload) NoReload = { Weapon = W, Original = W.AmmoData.ClipCapacity }
+    W.AmmoData.ClipCapacity = 1
+    StartTimed("noreload", Config.NoReloadSeconds)
+    if (!Game.IsHost()) SendTo(null, { Type = "noreload", Secs = Config.NoReloadSeconds })
+}
+
+local function IsAlive(Ent) {
+    if (!Ent || !Ent.IsValid) return false
+    local Alive = true
+    try { Alive = Ent.DamageComponent.Health > 20 } catch (e) {}
+    return Alive
+}
+
+local function ClearSpot(From, To) {
+    local Clear = true
+    try {
+        local Ray = Game.RaycastCharacter(From, To, 1)
+        if (Ray.DidHit) Clear = false
+    } catch (e) {}
+    return Clear
+}
+
+local function Teleport() {
+    local Me = Game.GetLocalPlayer()
+    local MyEnt = ValidEntity(Me)
+    if (!MyEnt) return false
+    local Targets = []
+    foreach (Player in Game.GetPlayerList()) {
+        if (Player && Player != Me) {
+            local Ent = ValidEntity(Player)
+            if (IsAlive(Ent)) Targets.append(Ent)
+        }
+    }
+    foreach (Ent in Game.GetAIList()) {
+        if (IsAlive(Ent)) Targets.append(Ent)
+    }
+    print("[TT] teleport: " + Targets.len() + " live targets")
+
+    for (local Try = 0; Try < 6 && Targets.len() > 0; Try++) {
+        local Index = RandomInt(Targets.len() - 1)
+        local T = Targets[Index]
+        Targets.remove(Index)
+        local Centre = T.Origin + (T.Up * 1.0)
+        local Offsets = [T.Right * 1.3, T.Right * -1.3, T.Forward * -1.3, T.Forward * 1.3]
+        foreach (Off in Offsets) {
+            if (!ClearSpot(Centre, Centre + Off)) continue
+            local To = T.Origin + Off + (T.Up * 0.3)
+            print("[TT] teleport to " + To.x + ", " + To.y + ", " + To.z)
+            MoveMe(To)
+            return true
+        }
+    }
+    print("[TT] teleport: no clear spot found")
+    return false
+}
+
+local EspGreen = Color(0.0, 1.0, 0.0, 1.0)
+local EspRed = Color(1.0, 0.0, 0.0, 1.0)
+local EspClear = Color(0.0, 0.0, 0.0, 0.0)
+local EspTimer = Timer(true)
+
+local function EspTargets() {
+    local Me = Game.GetLocalPlayer()
+    local Out = []
+    foreach (Player in Game.GetPlayerList()) {
+        if (!Player || Player == Me) continue
+        local Ent = ValidEntity(Player)
+        if (!Ent) continue
+        local Friendly = Me && Player.Team == Me.Team
+        Out.append({ Ent = Ent, Col = Friendly ? EspGreen : EspRed, Name = Player.Name })
+    }
+    foreach (Ent in Game.GetAIList()) {
+        if (Ent && Ent.IsValid) Out.append({ Ent = Ent, Col = EspRed, Name = "" })
+    }
+    return Out
+}
+
+local function EspApply() {
+    local Count = 0
+    foreach (T in EspTargets()) {
+        try { T.Ent.SetOutline(T.Col); Count++ } catch (e) { print("[TT] outline failed: " + e) }
+    }
+    return Count
+}
+
+local function EspClearAll() {
+    foreach (T in EspTargets()) {
+        try { T.Ent.SetOutline(EspClear) } catch (e) {}
+    }
+}
+
+local EspNoAngles = Vector3(0, 0, 0)
+
+local function EspDraw() {
+    foreach (T in EspTargets()) {
+        local Base = T.Ent.Origin
+        if (Config.EspBoxes) Renderer.Cylinder(Base, EspNoAngles, 0.4, 1.85, 12, T.Col, 2.0)
+        if (Config.EspNames) Renderer.Text(T.Name == "" ? "ENEMY" : T.Name, Base + (T.Ent.Up * 2.1), T.Col)
+    }
+}
+
+local function UpdateEsp() {
+    if (!IsTimed("esp")) return
+    if (TimedOver("esp")) {
+        StopTimed("esp")
+        EspClearAll()
+        return
+    }
+    if (EspTimer.HasElapsed(0.5)) EspApply()
+    EspDraw()
+}
+
+local BombState = null
+
+local function LocalDo(Effect) {
+    local Me = Game.GetLocalPlayer()
+    local MyEnt = ValidEntity(Me)
+    if (!MyEnt) return
+
+    if (Effect == "slow") {
+        StopTimed("zoomies")
+        StartTimed("slow", Config.SlowSeconds)
+        TellHostMobility(Config.SlowMobility, Config.SlowSeconds)
+    } else if (Effect == "zoomies") {
+        StopTimed("slow")
+        StartTimed("zoomies", Config.ZoomiesSeconds)
+        TellHostMobility(Config.ZoomiesMobility, Config.ZoomiesSeconds)
+    } else if (Effect == "launch") {
+        MoveMe(MyEnt.Origin + (MyEnt.Up * Config.LaunchHeight))
+    } else if (Effect == "blackout") {
+        StopTimed("disco")
+        StartTimed("blackout", Config.BlackoutSeconds)
+    } else if (Effect == "disco") {
+        StopTimed("blackout")
+        StartTimed("disco", Config.DiscoSeconds)
+    } else if (Effect == "hudoff") {
+        try { Game.SetIsUIDisabled(true) } catch (e) { print("[TT] hud toggle failed: " + e) }
+        StartTimed("hudoff", Config.HudOffSeconds)
+    } else if (Effect == "noreload") {
+        StartNoReload()
+    } else if (Effect == "teleport") {
+        if (!Teleport()) MoveMe(MyEnt.Origin + (MyEnt.Up * Config.LaunchHeight))
+    } else if (Effect == "esp") {
+        StartTimed("esp", Config.EspSeconds)
+        print("[TT] esp outlined " + EspApply() + " targets")
+    } else if (Effect == "bomb") {
+        if (!BombState) BombState = { T = Timer(true), Left = Config.BombCountdown }
+    }
+}
+
+local function Announce(Effect) {
+    local Label = (Effect in Labels) ? Labels[Effect] : Effect.toupper()
+    ShowBanner(Label, 2.5)
+    Notify("Gift: " + Label)
+}
+
+local function Trigger(Effect) {
+    if (Effect == "bomb" && !Config.AllowLethal) return
+    Announce(Effect)
+    if (Effect in HostEffects) RunOnHost(Effect)
+    else LocalDo(Effect)
+}
+
+local function FindPlayer(Name) {
+    local Me = Game.GetLocalPlayer()
+    local Wanted = Name.tolower()
+    local Fallback = null
+    foreach (Player in Game.GetPlayerList()) {
+        if (!Player || Player == Me) continue
+        if (Wanted != "" && Player.Name.tolower() == Wanted) return Player
+        if (!Fallback) Fallback = Player
+    }
+    return Wanted == "" ? Fallback : null
+}
+
+local function TriggerOn(Player, Effect) {
+    if (!Game.IsHost() || !Player) return
+    if (Effect in HostEffects) HostDo(Player, Effect)
+    else SendNetworkTable(NetName, { Type = "local", Effect = Effect }, Player)
+}
+
+local function OnNetwork(Name, Table, Sender) {
+    if (Name != NetName) return
+    NetLog("got " + Table.Type + " from " + (Sender ? Sender.Name : "?"))
+    local Host = Game.IsHost()
+
+    if (Host && Table.Type == "req") {
+        if (Table.Effect in HostEffects) HostDo(Sender, Table.Effect)
+        SendTo(Sender, { Type = "ack", Effect = Table.Effect })
+    } else if (Host && Table.Type == "mob") {
+        HostSetMobility(Sender, Table.Value, Table.Secs)
+    } else if (Host && Table.Type == "pos") {
+        if (Sender) Sender.SetOrigin(Vector3(Table.X, Table.Y, Table.Z))
+    } else if (Host && Table.Type == "noreload") {
+        HostStartNoReload(Sender, Table.Secs)
+    } else if (Host && Table.Type == "ping") {
+        SendTo(Sender, { Type = "pong", Sent = Table.Sent })
+    } else if (Table.Type == "local") {
+        Announce(Table.Effect)
+        LocalDo(Table.Effect)
+    } else if (Table.Type == "boom") {
+        Explode(Vector3(Table.X, Table.Y, Table.Z), Table.Kind)
+    } else if (Table.Type == "gun") {
+        MirrorGun(Table.ID)
+    } else if (Table.Type == "ack") {
+        print("[TT net] host did " + Table.Effect)
+    } else if (Table.Type == "pong") {
+        print("[TT net] host replied in " + (EngineTime() - Table.Sent) + "s")
+    }
+}
+
+local DiscoTimer = Timer(true)
+local HealthTimer = Timer(true)
+
+local function UpdateScreen() {
+    local Size = Renderer.DisplaySize()
+    Shade.Size = Size
+
+    if (IsTimed("blackout")) {
+        if (TimedOver("blackout")) { StopTimed("blackout"); Shade.Active = false }
+        else { Shade.Color = Color.RGB(0, 0, 0, 255); Shade.Active = true }
+    } else if (IsTimed("disco")) {
+        if (TimedOver("disco")) { StopTimed("disco"); Shade.Active = false }
+        else {
+            if (DiscoTimer.HasElapsed(0.15)) Shade.Color = Color.RGB(RandomInt(255), RandomInt(255), RandomInt(255), 110)
+            Shade.Active = true
+        }
+    } else {
+        Shade.Active = false
+    }
+
+    if (BannerText.Active && !BombState && BannerTimer.ElapsedTime() >= BannerSeconds) BannerText.Active = false
+}
+
+local function UpdateMovement() {
+    local Me = Game.GetLocalPlayer()
+    if (!Me) return
+    if (IsTimed("slow")) {
+        if (TimedOver("slow")) { StopTimed("slow"); Me.Mobility = 100; TellHostMobility(100, 0.0) }
+        else if (Me.Mobility != Config.SlowMobility) Me.Mobility = Config.SlowMobility
+    } else if (IsTimed("zoomies")) {
+        if (TimedOver("zoomies")) { StopTimed("zoomies"); Me.Mobility = 100; TellHostMobility(100, 0.0) }
+        else if (Me.Mobility != Config.ZoomiesMobility) Me.Mobility = Config.ZoomiesMobility
+    }
+}
+
+local function UpdateMisc() {
+    if (TimedOver("hudoff")) {
+        StopTimed("hudoff")
+        try { Game.SetIsUIDisabled(false) } catch (e) {}
+    }
+    if (TimedOver("noreload")) RestoreReload()
+
+    if (BombState) {
+        local Left = Config.BombCountdown - BombState.T.ElapsedTime().tointeger()
+        if (Left > 0) {
+            if (Left != BombState.Left || !BannerText.Active) {
+                BombState.Left = Left
+                local Size = Renderer.DisplaySize()
+                BannerText.Position = Vector2(Size.x * 0.5, Size.y * 0.24)
+                BannerText.Text = "BOMB IN " + Left
+                BannerText.Active = true
+            }
+        } else {
+            BombState = null
+            BannerText.Active = false
+            RunOnHost("nitro")
+        }
+    }
+}
+
+local function Tick() {
+    LastTick = EngineTime()
+    if (HealthTimer.HasElapsed(0.5)) TrackMaxHealth()
+    RunScheduled()
+    if (Game.IsHost()) {
+        RunGuns()
+        RunHostMob()
+        RunHostNoReload()
+    }
+    RunLocalGun()
+    UpdateScreen()
+    UpdateMovement()
+    UpdateMisc()
+    UpdateEsp()
+}
+
+local function ResetAll() {
+    if (IsTimed("esp")) EspClearAll()
+    Timed = {}
+    Scheduled = []
+    GunSwaps = {}
+    PendingGuns = {}
+    HostMob = {}
+    HostNoReload = {}
+    LocalGun = null
+    MaxHealthSeen = {}
+    NoReload = null
+    BombState = null
+    Shade.Active = false
+    BannerText.Active = false
+    try { Game.SetIsUIDisabled(false) } catch (e) {}
+}
+
+local function OnRoundStart(WorldID) {
+    ResetAll()
+    if (EngineTime() - LastTick > 1.0) {
+        AddCallback_Update(Tick)
+        AddCallback_NetworkTable(OnNetwork)
+    }
+}
+
+local function MakeTrigger(Effect) {
+    return function() { Trigger(Effect) }
+}
+
+local function MakeCommand(Effect) {
+    return function(Args) { Trigger(Effect) }
+}
+
+local function CmdGifts(Args) {
+    foreach (Effect, Key in Keys) print("[TT] " + Key + " = " + Effect + " (" + Labels[Effect] + ")")
+}
+
+local function CmdFriend(Args) {
+    if (Args.len() < 1) { print("[TT] usage: tt_friend <effect> [name]"); return }
+    local Target = FindPlayer(Args.len() > 1 ? Args[1] : "")
+    if (!Target) { print("[TT] no other player found"); return }
+    print("[TT] " + Args[0] + " on " + Target.Name)
+    TriggerOn(Target, Args[0])
+}
+
+local function CmdExplode(Args) {
+    local Ent = ValidEntity(Game.GetLocalPlayer())
+    if (!Ent || Args.len() < 1) { print("[TT] usage: tt_explode <number>"); return }
+    Explode(Ent.Origin + (Ent.Forward * 4.0) + (Ent.Up * 0.2), Args[0].tointeger())
+}
+
+local function CmdNetTest(Args) {
+    if (Game.IsHost()) { print("[TT net] you are the host, run this on a client"); return }
+    SendTo(null, { Type = "ping", Sent = EngineTime() })
+}
+
+local function CmdDebug(Args) {
+    local Me = Game.GetLocalPlayer()
+    if (!Me) { print("[TT] no local player"); return }
+    local Ent = ValidEntity(Me)
+    print("[TT] host: " + Game.IsHost() + " | name: " + Me.Name + " | mobility: " + Me.Mobility)
+    if (Ent) print("[TT] health: " + Ent.DamageComponent.Health)
+    if (Me.Weapon) print("[TT] weapon: " + Me.Weapon.Name + " | primary id: " + Me.PrimaryID)
+}
+
+AddCallback_Update(Tick)
+AddCallback_NetworkTable(OnNetwork)
+AddCallback_RoundStart(OnRoundStart)
+
+foreach (Effect, Key in Keys) RegisterCommand(MakeCommand(Effect), "tt_" + Effect, "", "Gift: " + Labels[Effect])
+RegisterCommand(CmdGifts, "tt_gifts", "", "List gift keys")
+RegisterCommand(CmdFriend, "tt_friend", "<effect> [name]", "Host only: hit another player with an effect")
+RegisterCommand(CmdExplode, "tt_explode", "<number>", "Spawn explosion type N in front of you")
+RegisterCommand(CmdNetTest, "tt_nettest", "", "Client only: check messages reach the host and come back")
+RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
+
+if (Config.GiftKeys) {
+    foreach (Effect, Key in Keys) RegisterKeybind(Key, MakeTrigger(Effect))
+}
+
+print("TikTok Chaos 2 loaded - type tt_gifts for the key list")
