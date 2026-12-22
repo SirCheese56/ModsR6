@@ -140,7 +140,7 @@ local PrimaryIDs = [
 ]
 
 local NetName = "TikTokChaos"
-local ModVersion = "2.3"
+local ModVersion = "2.4"
 local LastTick = 0.0
 
 local function Notify(Text) {
@@ -581,26 +581,51 @@ local function RunOnHost(Effect) {
 
 local HostMob = {}
 local HostNoReload = {}
+local GlobalSpeed = 1.0
+local SpeedTimer = Timer(true)
+local SpeedSendTimer = Timer(true)
+
+local function SpeedOf(Raw) {
+    return (Raw * GlobalSpeed).tointeger()
+}
 
 local function HostSetMobility(Player, Value, Secs) {
     local Key = Player.PlayerID.tostring()
     if (Value == 100) {
         if (Key in HostMob) HostMob.rawdelete(Key)
-        Player.Mobility = 100
+        Player.Mobility = SpeedOf(100)
         return
     }
     HostMob[Key] <- { Player = Player, Value = Value, T = Timer(true), Secs = Secs }
-    Player.Mobility = Value
+    Player.Mobility = SpeedOf(Value)
 }
 
 local function RunHostMob() {
     local Done = []
     foreach (Key, M in HostMob) {
         if (!ValidEntity(M.Player)) { Done.append(Key); continue }
-        if (M.T.ElapsedTime() >= M.Secs) { M.Player.Mobility = 100; Done.append(Key) }
-        else if (M.Player.Mobility != M.Value) M.Player.Mobility = M.Value
+        if (M.T.ElapsedTime() >= M.Secs) { M.Player.Mobility = SpeedOf(100); Done.append(Key) }
+        else if (M.Player.Mobility != SpeedOf(M.Value)) M.Player.Mobility = SpeedOf(M.Value)
     }
     foreach (Key in Done) HostMob.rawdelete(Key)
+}
+
+local function SendSpeedToAll() {
+    local Me = Game.GetLocalPlayer()
+    foreach (P in Game.GetPlayerList()) {
+        if (P && P != Me) SendTo(P, { Type = "speed", Value = GlobalSpeed.tostring() })
+    }
+}
+
+local function RunHostSpeed() {
+    if (!SpeedTimer.HasElapsed(0.25)) return
+    local Me = Game.GetLocalPlayer()
+    foreach (P in Game.GetPlayerList()) {
+        if (!ValidEntity(P) || P == Me) continue
+        if (P.PlayerID.tostring() in HostMob) continue
+        if (P.Mobility != SpeedOf(100)) P.Mobility = SpeedOf(100)
+    }
+    if (GlobalSpeed != 1.0 && SpeedSendTimer.HasElapsed(3.0)) SendSpeedToAll()
 }
 
 local function HostStartNoReload(Player, Secs) {
@@ -1002,6 +1027,8 @@ local function OnNetwork(Name, Table, Sender) {
             print("[TT] smite " + Target.Name + " by " + Sender.Name)
             HostSmiteEnt(ValidEntity(Target), Target)
         }
+    } else if (!Host && Table.Type == "speed") {
+        GlobalSpeed = Table.Value.tofloat()
     } else if (Table.Type == "nukewarn") {
         StartLocalNuke()
     } else if (Table.Type == "hunt") {
@@ -1069,17 +1096,16 @@ local function UpdateScreen() {
 
 local function UpdateMovement() {
     local Me = Game.GetLocalPlayer()
-    if (!Me) return
+    if (!Me || !ValidEntity(Me)) return
+    local Want = SpeedOf(100)
     if (IsTimed("slow")) {
-        if (TimedOver("slow")) { StopTimed("slow"); Me.Mobility = 100; TellHostMobility(100, 0.0) }
-        else if (Me.Mobility != Config.SlowMobility) Me.Mobility = Config.SlowMobility
+        if (TimedOver("slow")) { StopTimed("slow"); TellHostMobility(100, 0.0) }
+        else Want = SpeedOf(Config.SlowMobility)
     } else if (IsTimed("zoomies")) {
-        if (TimedOver("zoomies")) { StopTimed("zoomies"); Me.Mobility = 100; TellHostMobility(100, 0.0) }
-        else {
-            local Want = IsTimed("godmode") ? Config.GodMobility : Config.ZoomiesMobility
-            if (Me.Mobility != Want) Me.Mobility = Want
-        }
+        if (TimedOver("zoomies")) { StopTimed("zoomies"); TellHostMobility(100, 0.0) }
+        else Want = SpeedOf(IsTimed("godmode") ? Config.GodMobility : Config.ZoomiesMobility)
     }
+    if (Me.Mobility != Want) Me.Mobility = Want
 }
 
 local function UpdateMisc() {
@@ -1117,6 +1143,7 @@ local function Tick() {
         RunHostNoReload()
         RunHostGod()
         RunHostNuke()
+        RunHostSpeed()
     }
     RunLocalGun()
     if (!Game.IsHost()) CheckPendingReqs()
@@ -1208,6 +1235,19 @@ local function HpCommand(Args, Kind, Usage) {
 local function CmdHp(Args) { HpCommand(Args, "sethp", "tt_hp <amount> [name]") }
 local function CmdGod(Args) { HpCommand(Args, "god", "tt_god <amount, 0 = off> [name]") }
 
+local function CmdSpeed(Args) {
+    if (Args.len() < 1) { print("[TT] game speed is x" + GlobalSpeed + ". Usage: tt_speed <multiplier>, 1 = normal"); return }
+    if (!Game.IsHost()) { print("[TT] only the host can change the game speed"); return }
+    local Value = 1.0
+    try { Value = Args[0].tofloat() } catch (e) { print("[TT] not a number: " + Args[0]); return }
+    if (Value < 0.1) Value = 0.1
+    if (Value > 10.0) Value = 10.0
+    GlobalSpeed = Value
+    SendSpeedToAll()
+    NotifyAll("Game speed x" + Value)
+    print("[TT] game speed set to x" + Value)
+}
+
 local function CmdNetTest(Args) {
     if (Game.IsHost()) { print("[TT net] you are the host, run this on a client"); return }
     SendTo(null, { Type = "ping", Sent = EngineTime() })
@@ -1232,6 +1272,7 @@ RegisterCommand(CmdFriend, "tt_friend", "<effect> [name]", "Host only: hit anoth
 RegisterCommand(CmdExplode, "tt_explode", "<number>", "Spawn explosion type N in front of you")
 RegisterCommand(CmdHp, "tt_hp", "<amount> [name]", "Set HP (e.g. tt_hp 100000)")
 RegisterCommand(CmdGod, "tt_god", "<amount> [name]", "Keep HP topped up at amount; tt_god 0 turns it off")
+RegisterCommand(CmdSpeed, "tt_speed", "<multiplier>", "Host only: everyone's movement speed, 1 = normal, 2 = double")
 RegisterCommand(CmdNetTest, "tt_nettest", "", "Client only: check messages reach the host and come back")
 RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
 
