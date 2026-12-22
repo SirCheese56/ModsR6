@@ -2,17 +2,20 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title Siege Heated Metal tool
 cd /d "%~dp0"
-set TOOL_VERSION=4
+set TOOL_VERSION=5
 set "DEFAULT_REPO=SirCheese56/ModsR6"
+set "CRASH_WEBHOOK=https://discord.com/api/webhooks/1584956600559472640/NAKvpkSKryZEYIPy_6tOB_ZC3LXWxYa4Qt4yN_aZdu-fwH8h6W8An_EUcvrx7H1yzkay"
 set "INI=%~dp0SiegeTool.ini"
 set "GAME="
 set "REPO="
 set "MODVER="
+set "LASTCRASH="
 if exist "!INI!" (
     for /f "usebackq tokens=1,* delims==" %%A in ("!INI!") do (
         if /I "%%A"=="GAME" set "GAME=%%B"
         if /I "%%A"=="REPO" set "REPO=%%B"
         if /I "%%A"=="MODVER" set "MODVER=%%B"
+        if /I "%%A"=="LASTCRASH" set "LASTCRASH=%%B"
     )
 )
 if not defined REPO set "REPO=!DEFAULT_REPO!"
@@ -22,6 +25,7 @@ if /I not "!REPO!"=="CHANGE_ME/CHANGE_ME" (
     if /I not "%~1"=="updated" call :selfcheck
     call :modcheck
 )
+call :crashcheck
 
 :menu
 cls
@@ -40,11 +44,13 @@ echo   [6] Change game folder
 echo   [7] Change where mods download from
 echo   [8] Quit
 echo   [9] Start the TikTok gift bridge
+echo   [C] Send my latest crash log
 echo.
-choice /C 123456789 /N /M "Choose 1-9: "
+choice /C 123456789C /N /M "Choose 1-9 or C: "
 set "OPT=!ERRORLEVEL!"
 if "!OPT!"=="8" exit /b 0
 if "!OPT!"=="9" goto :bridge
+if "!OPT!"=="10" goto :sendcrashmenu
 if "!OPT!"=="7" goto :setrepo
 if "!OPT!"=="6" goto :pickgame
 call :needgame
@@ -91,6 +97,90 @@ exit /b 0
 > "!INI!" echo GAME=!GAME!
 >> "!INI!" echo REPO=!REPO!
 >> "!INI!" echo MODVER=!MODVER!
+>> "!INI!" echo LASTCRASH=!LASTCRASH!
+exit /b 0
+
+:newestcrash
+set "CRASHTXT="
+if not defined GAME exit /b 0
+if not exist "!GAME!\HeatedMetal\CrashLogs\" exit /b 0
+for /f "delims=" %%F in ('dir /b /o-d "!GAME!\HeatedMetal\CrashLogs\*.txt" 2^>nul') do if not defined CRASHTXT set "CRASHTXT=%%~nF"
+exit /b 0
+
+:crashcheck
+call :newestcrash
+if not defined CRASHTXT exit /b 0
+if "!CRASHTXT!"=="!LASTCRASH!" exit /b 0
+if not defined LASTCRASH (
+    set "LASTCRASH=!CRASHTXT!"
+    call :saveini
+    exit /b 0
+)
+echo.
+echo Siege crashed since you last opened this tool ^(!CRASHTXT!^).
+choice /C YN /N /M "Send the crash log so it can be looked at? [Y/N] "
+if errorlevel 2 (
+    set "LASTCRASH=!CRASHTXT!"
+    call :saveini
+    exit /b 0
+)
+call :sendcrash
+pause
+exit /b 0
+
+:sendcrashmenu
+call :newestcrash
+if not defined CRASHTXT (
+    echo No crash logs found in !GAME!\HeatedMetal\CrashLogs
+    pause
+    goto :menu
+)
+call :sendcrash
+pause
+goto :menu
+
+:sendcrash
+set "CDIR=!GAME!\HeatedMetal\CrashLogs"
+set "CTXT=!CDIR!\!CRASHTXT!.txt"
+set "CDMP=!CDIR!\!CRASHTXT!.dmp"
+set "WHO=someone"
+if exist "!GAME!\HeliosLoader.json" (
+    set "JSON=!GAME!\HeliosLoader.json"
+    for /f "usebackq delims=" %%N in (`powershell -NoProfile -Command "(Get-Content -LiteralPath $env:JSON -Raw | ConvertFrom-Json).Username"`) do set "WHO=%%N"
+)
+set "TTVER=?"
+if exist "!GAME!\HeatedMetal\Quirrel\TikTokChaos\module.json" (
+    for /f "usebackq tokens=2 delims=:," %%V in (`findstr /C:"VersionString" "!GAME!\HeatedMetal\Quirrel\TikTokChaos\module.json"`) do set "TTVER=%%~V"
+)
+set "TTVER=!TTVER: =!"
+set "TTVER=!TTVER:"=!"
+if defined CRASH_WEBHOOK (
+    echo Sending !CRASHTXT! ...
+    set "DMPARG="
+    if exist "!CDMP!" (
+        for %%S in ("!CDMP!") do if %%~zS LSS 9000000 set "DMPARG=-F "files[1]=@!CDMP!""
+    )
+    curl -s -S --fail -o nul -F "content=Siege crash from !WHO! (TikTok Chaos !TTVER!, SiegeTool v!TOOL_VERSION!): !CRASHTXT!" -F "files[0]=@!CTXT!" !DMPARG! "!CRASH_WEBHOOK!"
+    if not errorlevel 1 (
+        echo Sent, thanks.
+        set "LASTCRASH=!CRASHTXT!"
+        call :saveini
+        exit /b 0
+    )
+    echo Couldn't send it automatically.
+)
+set "DESK=%USERPROFILE%\Desktop"
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "[Environment]::GetFolderPath('Desktop')"`) do set "DESK=%%D"
+set "ZIP=!DESK!\SiegeCrash_!CRASHTXT!.zip"
+pushd "!CDIR!"
+if exist "!CRASHTXT!.dmp" (tar -a -c -f "!ZIP!" "!CRASHTXT!.txt" "!CRASHTXT!.dmp") else (tar -a -c -f "!ZIP!" "!CRASHTXT!.txt")
+popd
+echo The crash log is zipped on your desktop:
+echo   !ZIP!
+echo Send that file over Discord.
+explorer /select,"!ZIP!"
+set "LASTCRASH=!CRASHTXT!"
+call :saveini
 exit /b 0
 
 :fixendings
