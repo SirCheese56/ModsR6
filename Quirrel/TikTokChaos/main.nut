@@ -41,6 +41,7 @@ local Config = {
     NukeCountdown = 10
     NukeBlasts = 3
     HuntSeconds = 30.0
+    MirrorGunToClient = false
 }
 
 local KeyOrder = ["F5", "F6", "F7", "F9", "F10", "F11", "F12", "F2", "F4", "Insert", "Home", "End", "Pageup", "Pagedown", "Pause", "ScrollLock"]
@@ -139,7 +140,7 @@ local PrimaryIDs = [
 ]
 
 local NetName = "TikTokChaos"
-local ModVersion = "2.2"
+local ModVersion = "2.3"
 local LastTick = 0.0
 
 local function Notify(Text) {
@@ -1014,7 +1015,7 @@ local function OnNetwork(Name, Table, Sender) {
     } else if (Table.Type == "flashfx") {
         StartFlashScreen()
     } else if (Table.Type == "gun") {
-        MirrorGun(Table.ID)
+        if (Config.MirrorGunToClient) MirrorGun(Table.ID)
     } else if (Table.Type == "ack") {
         foreach (i, R in PendingReqs) {
             if (R.Effect == Table.Effect) { PendingReqs.remove(i); break }

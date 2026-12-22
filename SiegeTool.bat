@@ -2,7 +2,8 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title Siege Heated Metal tool
 cd /d "%~dp0"
-set TOOL_VERSION=5
+set "SELF=%~f0"
+set TOOL_VERSION=6
 set "DEFAULT_REPO=SirCheese56/ModsR6"
 set "CRASH_WEBHOOK=https://discord.com/api/webhooks/1584956600559472640/NAKvpkSKryZEYIPy_6tOB_ZC3LXWxYa4Qt4yN_aZdu-fwH8h6W8An_EUcvrx7H1yzkay"
 set "INI=%~dp0SiegeTool.ini"
@@ -22,7 +23,10 @@ if not defined REPO set "REPO=!DEFAULT_REPO!"
 set "UPD=%TEMP%\SiegeToolUpdate"
 if not exist "!UPD!\" mkdir "!UPD!"
 if /I not "!REPO!"=="CHANGE_ME/CHANGE_ME" (
-    if /I not "%~1"=="updated" call :selfcheck
+    if /I not "%~1"=="updated" (
+        set "VERBOSE="
+        call :selfcheck
+    )
     call :modcheck
 )
 call :crashcheck
@@ -30,7 +34,7 @@ call :crashcheck
 :menu
 cls
 echo ==============================================================
-echo  Siege Heated Metal tool
+echo  Siege Heated Metal tool   v!TOOL_VERSION!
 echo ==============================================================
 if defined GAME (echo  Game folder: !GAME!) else (echo  Game folder: not set yet)
 echo  Mods from:   github.com/!REPO!
@@ -45,12 +49,14 @@ echo   [7] Change where mods download from
 echo   [8] Quit
 echo   [9] Start the TikTok gift bridge
 echo   [C] Send my latest crash log
+echo   [U] Check for a SiegeTool update
 echo.
-choice /C 123456789C /N /M "Choose 1-9 or C: "
+choice /C 123456789CU /N /M "Choose 1-9, C or U: "
 set "OPT=!ERRORLEVEL!"
 if "!OPT!"=="8" exit /b 0
 if "!OPT!"=="9" goto :bridge
 if "!OPT!"=="10" goto :sendcrashmenu
+if "!OPT!"=="11" goto :updatemenu
 if "!OPT!"=="7" goto :setrepo
 if "!OPT!"=="6" goto :pickgame
 call :needgame
@@ -187,20 +193,45 @@ exit /b 0
 powershell -NoProfile -Command "$f=$env:FIXFILE; $t=[IO.File]::ReadAllText($f); $n=[string][char]13+[char]10; $t=($t -replace [string][char]13,'') -replace [string][char]10,$n; [IO.File]::WriteAllText($f,$t)"
 exit /b 0
 
+:updatemenu
+echo.
+set "VERBOSE=1"
+call :selfcheck
+pause
+goto :menu
+
 :selfcheck
 del "!UPD!\SiegeTool.bat" >nul 2>&1
-curl -L --fail -s -o "!UPD!\SiegeTool.bat" "https://raw.githubusercontent.com/!REPO!/main/SiegeTool.bat?t=!RANDOM!" 2>nul
-if errorlevel 1 exit /b 0
+if defined VERBOSE echo Checking github.com/!REPO! for a new SiegeTool...
+curl -L --fail -s -S -o "!UPD!\SiegeTool.bat" "https://raw.githubusercontent.com/!REPO!/main/SiegeTool.bat?t=!RANDOM!"
+if errorlevel 1 (
+    if defined VERBOSE echo Couldn't download it. Check the repo name and your internet.
+    exit /b 0
+)
 findstr /C:"Siege Heated Metal tool" "!UPD!\SiegeTool.bat" >nul
-if errorlevel 1 exit /b 0
+if errorlevel 1 (
+    if defined VERBOSE echo The downloaded file isn't SiegeTool. Is SiegeTool.bat uploaded to the repo?
+    exit /b 0
+)
 set "RTV=0"
 for /f "usebackq tokens=2 delims==" %%V in (`findstr /B /C:"set TOOL_VERSION=" "!UPD!\SiegeTool.bat"`) do set "RTV=%%V"
-if !RTV! LEQ !TOOL_VERSION! exit /b 0
+if defined VERBOSE echo You have v!TOOL_VERSION!, GitHub has v!RTV!.
+if !RTV! LEQ !TOOL_VERSION! (
+    if defined VERBOSE echo You're up to date.
+    exit /b 0
+)
 set "FIXFILE=!UPD!\SiegeTool.bat"
 call :fixendings
 echo SiegeTool v!RTV! is out, you have v!TOOL_VERSION!. Updating...
-timeout /t 1 >nul
-(copy /y "!UPD!\SiegeTool.bat" "%~f0" >nul & start "" "%~f0" updated & exit)
+(
+    copy /y "!UPD!\SiegeTool.bat" "!SELF!" >nul && (
+        start "" "!SELF!" updated
+        exit
+    )
+    echo Couldn't replace !SELF!. Move SiegeTool to a normal folder, not a protected one, and try again.
+    pause
+    exit /b 0
+)
 
 :modcheck
 if not defined GAME exit /b 0
