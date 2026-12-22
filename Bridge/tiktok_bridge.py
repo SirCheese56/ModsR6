@@ -131,6 +131,14 @@ def get_username():
 
 CFG = load_gifts()
 JOBS = queue.Queue()
+KEYS_ON = True
+
+KNOWN_COINS = {
+    "rose": 1, "tiktok": 1, "gg": 1, "ice cream cone": 1, "finger heart": 5,
+    "perfume": 20, "doughnut": 30, "hand hearts": 100, "confetti": 100,
+    "sunglasses": 199, "corgi": 299, "money gun": 500, "galaxy": 1000,
+    "whale diving": 2150, "lion": 29999, "universe": 44999,
+}
 
 
 def pick_effect(gift_name, coins):
@@ -157,8 +165,11 @@ def worker():
         effect, who, why = JOBS.get()
         key = EFFECT_KEYS[effect]
         stamp = time.strftime("%H:%M:%S")
-        print(f"[{stamp}] {why} from {who} -> {effect.upper()} ({key})")
-        send_key(key)
+        if KEYS_ON:
+            print(f"[{stamp}] {why} from {who} -> {effect.upper()} ({key})")
+            send_key(key)
+        else:
+            print(f"[{stamp}] {why} from {who} -> would do {effect.upper()} ({key}) [keys off]")
         time.sleep(float(CFG["gap_seconds"]))
 
 
@@ -171,25 +182,86 @@ def attr(obj, *names, default=None):
     return default
 
 
+def handle_gift(name, coins, count, who):
+    times = max(1, min(count, int(CFG["max_repeats"])))
+    for _ in range(times):
+        effect = pick_effect(name, coins)
+        if effect:
+            queue_effect(effect, who, f"{name} x{count} ({coins} coins)" if count > 1 else f"{name} ({coins} coins)")
+
+
+def fake_gift(args):
+    count = 1
+    if len(args) > 1 and args[-1].lower().startswith("x") and args[-1][1:].isdigit():
+        count = int(args[-1][1:])
+        args = args[:-1]
+    coins = None
+    if len(args) > 1 and args[-1].isdigit():
+        coins = int(args[-1])
+        args = args[:-1]
+    name = " ".join(args)
+    if coins is None:
+        coins = KNOWN_COINS.get(name.lower(), 1)
+    handle_gift(name, coins, count, "fake_viewer")
+
+
+DEMO = [
+    ("Rose", 1, 1), ("Finger Heart", 5, 1), ("TikTok", 1, 3), ("Doughnut", 30, 1),
+    ("Perfume", 20, 1), ("Confetti", 100, 1), ("Sunglasses", 199, 1), ("Ice Cream Cone", 1, 2),
+]
+
+
+def demo():
+    print("  Demo: a fake gift every 4 seconds, starting in 5. Click into Siege now.")
+    time.sleep(5)
+    for name, coins, count in DEMO:
+        handle_gift(name, coins, count, "demo_viewer")
+        time.sleep(4)
+    print("  Demo done. (Nuke and God mode are left out; try 'gift Money Gun' or 'gift Galaxy'.)")
+
+
+HELP = """Commands:
+  gift Rose            pretend someone sent a Rose
+  gift Galaxy          pretend someone sent a Galaxy (1000 coins, God mode)
+  gift Perfume 20 x5   any gift name, coins, and a streak of 5
+  demo                 a run of fake gifts, one every 4 seconds
+  nuke / godmode / ... fire one effect directly ('list' shows them all)
+  keys off / keys on   stop or start actually pressing keys
+  reload               re-read gifts.json after you edit it
+Fake gifts and effects fire 3 seconds after you press Enter, so click into Siege.
+"""
+
+
 def console():
-    print("Type an effect name to test it (it fires 3 seconds later, so click into Siege).")
-    print("Type 'list' for all effects, 'reload' to re-read gifts.json.\n")
-    global CFG
+    print(HELP)
+    global CFG, KEYS_ON
     for line in sys.stdin:
-        cmd = line.strip().lower()
-        if not cmd:
+        parts = line.strip().split()
+        if not parts:
             continue
+        cmd = parts[0].lower()
         if cmd == "list":
             print("  " + ", ".join(EFFECT_KEYS))
+        elif cmd == "help":
+            print(HELP)
         elif cmd == "reload":
             CFG = load_gifts()
             print("  gifts.json reloaded")
+        elif cmd == "keys" and len(parts) > 1:
+            KEYS_ON = parts[1].lower() == "on"
+            print("  keys " + ("ON: effects will fire in the game" if KEYS_ON else "OFF: just showing what would happen"))
+        elif cmd == "demo":
+            threading.Thread(target=demo, daemon=True).start()
+        elif cmd == "gift" and len(parts) > 1:
+            print("  sending in 3...")
+            time.sleep(3)
+            fake_gift(parts[1:])
         elif cmd in EFFECT_KEYS:
             print(f"  {cmd} in 3...")
             time.sleep(3)
             queue_effect(cmd, "you", "Test")
         else:
-            print("  unknown. Type 'list'.")
+            print("  unknown. Type 'help'.")
 
 
 def run_live(username):
@@ -217,11 +289,7 @@ def run_live(username):
         count = int(attr(event, "repeat_count", "repeatCount", default=1) or 1)
         user = attr(event, "user")
         who = attr(user, "unique_id", "uniqueId", "nickname", default="someone")
-        times = max(1, min(count, int(CFG["max_repeats"])))
-        for _ in range(times):
-            effect = pick_effect(name, coins)
-            if effect:
-                queue_effect(effect, who, f"{name} ({coins} coins)")
+        handle_gift(name, coins, count, who)
 
     client.run()
 
@@ -233,14 +301,26 @@ def main():
     print("Keep Siege as the focused window while you're live:")
     print("key presses go to whatever window is in front.\n")
     threading.Thread(target=worker, daemon=True).start()
+    global KEYS_ON
 
-    if "--test" in sys.argv:
-        print("Test mode: not connecting to TikTok.\n")
+    print("  [1] Practice: fake gifts, no TikTok needed")
+    print("  [2] Preview: watch someone else's live (keys off, just shows what would happen)")
+    print("  [3] Go live: connect to my live")
+    choice = "1" if "--test" in sys.argv else input("Choose 1-3: ").strip()
+    print()
+
+    if choice == "1":
+        print("Practice mode.\n")
         threading.Thread(target=console, daemon=True).start()
         while True:
             time.sleep(1)
 
-    username = get_username()
+    if choice == "2":
+        username = input("Username of someone who's live right now (without @): ").strip().lstrip("@")
+        KEYS_ON = False
+        print("Preview mode: keys are OFF. Type 'keys on' if you want their gifts to hit your game.\n")
+    else:
+        username = get_username()
     threading.Thread(target=console, daemon=True).start()
     while True:
         try:

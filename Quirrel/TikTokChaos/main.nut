@@ -1214,9 +1214,7 @@ RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
 
 if (Config.GiftKeys) {
     foreach (Key in KeyOrder) {
-    local Ok = false
-    try { Ok = RegisterKeybind(Key, MakeKeyHandler(Key)) } catch (e) {}
-    if (!Ok) print("[TT] could not bind key " + Key)
+    try { RegisterKeybind(Key, MakeKeyHandler(Key)) } catch (e) { print("[TT] could not bind key " + Key + ": " + e) }
 }
 }
 
