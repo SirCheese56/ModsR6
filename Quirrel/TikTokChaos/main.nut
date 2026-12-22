@@ -139,6 +139,7 @@ local PrimaryIDs = [
 ]
 
 local NetName = "TikTokChaos"
+local ModVersion = "2.2"
 local LastTick = 0.0
 
 local function Notify(Text) {
@@ -565,8 +566,11 @@ local function HostDo(Player, Effect) {
     }
 }
 
+local PendingReqs = []
+
 local function SendToHost(Effect) {
-    SendTo(null, { Type = "req", Effect = Effect })
+    PendingReqs.append({ Effect = Effect, T = Timer(true) })
+    SendTo(null, { Type = "req", Effect = Effect, Ver = ModVersion })
 }
 
 local function RunOnHost(Effect) {
@@ -932,9 +936,21 @@ local function Announce(Effect) {
     Notify("Gift: " + Label)
 }
 
+local function CheckPendingReqs() {
+    if (PendingReqs.len() == 0) return
+    local Keep = []
+    foreach (R in PendingReqs) {
+        if (R.T.ElapsedTime() < 2.5) { Keep.append(R); continue }
+        print("[TT net] host never answered " + R.Effect)
+        Notify("Host didn't answer: " + R.Effect + ". Is the host on TikTok Chaos " + ModVersion + "?")
+    }
+    PendingReqs = Keep
+}
+
 local function Trigger(Effect) {
     if (Effect == "bomb" && !Config.AllowLethal) return
     Announce(Effect)
+    if (Effect == "flash" && !Game.IsHost()) StartFlashScreen()
     if (Effect in HostEffects) RunOnHost(Effect)
     else LocalDo(Effect)
 }
@@ -967,6 +983,8 @@ local function OnNetwork(Name, Table, Sender) {
     } else if (Host && Table.Type == "god") {
         HostSetGod(Sender, Table.Value.tointeger())
     } else if (Host && Table.Type == "req") {
+        local Ver = ("Ver" in Table) ? Table.Ver : "old"
+        if (Ver != ModVersion) Notify((Sender ? Sender.Name : "A player") + " has TikTok Chaos " + Ver + ", you have " + ModVersion + ". Update both!")
         if (Table.Effect in HostEffects) HostDo(Sender, Table.Effect)
         SendTo(Sender, { Type = "ack", Effect = Table.Effect })
     } else if (Host && Table.Type == "mob") {
@@ -998,6 +1016,9 @@ local function OnNetwork(Name, Table, Sender) {
     } else if (Table.Type == "gun") {
         MirrorGun(Table.ID)
     } else if (Table.Type == "ack") {
+        foreach (i, R in PendingReqs) {
+            if (R.Effect == Table.Effect) { PendingReqs.remove(i); break }
+        }
         print("[TT net] host did " + Table.Effect)
     } else if (Table.Type == "pong") {
         print("[TT net] host replied in " + (EngineTime() - Table.Sent) + "s")
@@ -1097,6 +1118,7 @@ local function Tick() {
         RunHostNuke()
     }
     RunLocalGun()
+    if (!Game.IsHost()) CheckPendingReqs()
     UpdateScreen()
     UpdateMovement()
     UpdateMisc()
@@ -1218,4 +1240,4 @@ if (Config.GiftKeys) {
 }
 }
 
-print("TikTok Chaos 2 loaded - type tt_gifts for the key list")
+print("TikTok Chaos " + ModVersion + " loaded - type tt_gifts for the key list")
