@@ -31,9 +31,19 @@ local Config = {
     NetDebug = true
     EspNames = true
     EspBoxes = true
+
+    GodSeconds = 60.0
+    GodHealth = 100000
+    GodMobility = 160
+    GodAimDegrees = 5.0
+    GodRange = 80.0
+    GodShotGap = 0.25
+    NukeCountdown = 10
+    NukeBlasts = 3
+    HuntSeconds = 30.0
 }
 
-local KeyOrder = ["F5", "F6", "F7", "F9", "F10", "F11", "F12"]
+local KeyOrder = ["F5", "F6", "F7", "F9", "F10", "F11", "F12", "F2", "F4", "Insert", "Home", "End", "Pageup", "Pagedown", "Pause", "ScrollLock"]
 
 local Singles = {
     F5 = "mysterynade"
@@ -43,6 +53,15 @@ local Singles = {
     F10 = "airstrike"
     F11 = "onehp"
     F12 = "zoomies"
+    F2 = "godmode"
+    F4 = "nuke"
+    Insert = "hunted"
+    Home = "blindenemies"
+    End = "smokeparty"
+    Pageup = "teleport"
+    Pagedown = "disco"
+    Pause = "launch"
+    ScrollLock = "noreload"
 }
 
 local Labels = {
@@ -64,6 +83,9 @@ local Labels = {
     teleport = "TELEPORT"
     esp = "WALLHACK"
     blindenemies = "BLIND THE ENEMY"
+    godmode = "GOD MODE"
+    nuke = "NUKE"
+    hunted = "HUNTED"
 }
 
 local HostEffects = {
@@ -76,6 +98,8 @@ local HostEffects = {
     airstrike = true
     nitro = true
     blindenemies = true
+    nuke = true
+    hunted = true
 }
 
 local Boom = {
@@ -161,6 +185,11 @@ BannerText.Centered = true
 BannerText.Scale = 3.0
 BannerText.Color = Color.RGB(255, 255, 255, 255)
 BannerText.Active = false
+local TopText = Screen.Text("", Vector2(960, 120))
+TopText.Centered = true
+TopText.Scale = 2.2
+TopText.Color = Color.RGB(255, 215, 0, 255)
+TopText.Active = false
 local BannerTimer = Timer(true)
 local BannerSeconds = 0.0
 
@@ -403,6 +432,93 @@ local function RunHostGod() {
     }
 }
 
+local function PlayerByID(IDText) {
+    foreach (P in Game.GetPlayerList()) {
+        if (P && P.PlayerID.tostring() == IDText) return P
+    }
+    return null
+}
+
+local NukeState = null
+local LocalNuke = null
+
+local function StartLocalNuke() {
+    LocalNuke = { T = Timer(true), Left = -1 }
+}
+
+local function NukeTargets() {
+    local Out = []
+    foreach (P in Game.GetPlayerList()) {
+        local Ent = ValidEntity(P)
+        if (Ent) Out.append({ Player = P, Ent = Ent })
+    }
+    foreach (Ent in Game.GetAIList()) {
+        if (Ent && Ent.IsValid) Out.append({ Player = null, Ent = Ent })
+    }
+    return Out
+}
+
+local function HostStartNuke(Player) {
+    if (NukeState) return
+    NukeState = { T = Timer(true), Stage = 0 }
+    NotifyAll("NUKE INCOMING from " + Player.Name)
+    local Me = Game.GetLocalPlayer()
+    foreach (P in Game.GetPlayerList()) {
+        if (P && P != Me) SendTo(P, { Type = "nukewarn" })
+    }
+    StartLocalNuke()
+}
+
+local function RunHostNuke() {
+    if (!NukeState) return
+    local Gone = NukeState.T.ElapsedTime()
+    if (NukeState.Stage == 0) {
+        if (Gone < Config.NukeCountdown) return
+        NukeState.Stage = 1
+        foreach (T in NukeTargets()) {
+            if (T.Player) FlashScreenFor(T.Player)
+            if (Config.AllowLethal) {
+                if (T.Player) {
+                    local Key = T.Player.PlayerID.tostring()
+                    if (Key in HostGod) HostGod.rawdelete(Key)
+                }
+                try { T.Ent.DamageComponent.Health = 21 } catch (e) {}
+            }
+        }
+    }
+    if (Gone < Config.NukeCountdown + 0.4 * NukeState.Stage) return
+    local Type = Config.AllowLethal ? Boom.NitroCell : Boom.Flash
+    foreach (T in NukeTargets()) ExplodeFor(T.Player, FeetOf(T.Ent), Type)
+    NukeState.Stage++
+    if (NukeState.Stage > Config.NukeBlasts) NukeState = null
+}
+
+local HuntTarget = null
+
+local function HostStartHunt(Player) {
+    NotifyAll(Player.Name + " IS BEING HUNTED")
+    local Me = Game.GetLocalPlayer()
+    local ID = Player.PlayerID.tostring()
+    foreach (P in Game.GetPlayerList()) {
+        if (!P || P == Player || P.Team == Player.Team) continue
+        if (P == Me) {
+            HuntTarget = ID
+            StartTimed("hunt", Config.HuntSeconds)
+        }
+        else SendTo(P, { Type = "hunt", ID = ID })
+    }
+}
+
+local function HostSmiteEnt(Ent, Player) {
+    if (!Ent || !Ent.IsValid) return
+    if (Player) {
+        local Key = Player.PlayerID.tostring()
+        if (Key in HostGod) HostGod.rawdelete(Key)
+    }
+    try { Ent.DamageComponent.Health = 21 } catch (e) {}
+    Explode(HeadOf(Ent), Boom.Impact)
+}
+
 local function HostDo(Player, Effect) {
     local Ent = ValidEntity(Player)
     if (!Ent) return
@@ -431,6 +547,10 @@ local function HostDo(Player, Effect) {
         }
     } else if (Effect == "randomgun") {
         RandomGun(Player)
+    } else if (Effect == "nuke") {
+        HostStartNuke(Player)
+    } else if (Effect == "hunted") {
+        HostStartHunt(Player)
     } else if (Effect == "blindenemies") {
         local Count = 0
         foreach (Other in Game.GetPlayerList()) {
@@ -635,6 +755,137 @@ local function UpdateEsp() {
     EspDraw()
 }
 
+local GodShot = Timer(true)
+local GodLeft = -1
+
+local function SetMyGod(Value) {
+    local Me = Game.GetLocalPlayer()
+    if (!Me) return
+    if (Game.IsHost()) HostSetGod(Me, Value)
+    else SendTo(null, { Type = "god", Value = Value.tostring() })
+}
+
+local function StartGodMode() {
+    StartTimed("godmode", Config.GodSeconds)
+    StartTimed("esp", Config.GodSeconds)
+    EspApply()
+    StopTimed("slow")
+    StartTimed("zoomies", Config.GodSeconds)
+    TellHostMobility(Config.GodMobility, Config.GodSeconds)
+    SetMyGod(Config.GodHealth)
+    GodLeft = -1
+}
+
+local function CanSee(From, To) {
+    local Seen = true
+    try {
+        local Ray = Game.Raycast(From, To, 1)
+        if (Ray.DidHit && Ray.Hits.len() > 0 && Ray.Hits[0].Origin.Distance(To) > 1.0) Seen = false
+    } catch (e) {}
+    return Seen
+}
+
+local function GodAimTarget() {
+    local Me = Game.GetLocalPlayer()
+    local MyEnt = ValidEntity(Me)
+    if (!MyEnt) return null
+    local Eye = HeadOf(MyEnt)
+    local Dir = Me.Forward.Normalize()
+    local MinDot = math.cos(Config.GodAimDegrees * 0.0174533)
+    local Best = null
+    local BestDot = MinDot
+    local Cands = []
+    foreach (P in Game.GetPlayerList()) {
+        if (!P || P == Me || P.Team == Me.Team) continue
+        local Ent = ValidEntity(P)
+        if (IsAlive(Ent)) Cands.append({ Player = P, Ent = Ent })
+    }
+    foreach (Ent in Game.GetAIList()) {
+        if (IsAlive(Ent)) Cands.append({ Player = null, Ent = Ent })
+    }
+    foreach (C in Cands) {
+        local Chest = C.Ent.Origin + (C.Ent.Up * 1.2)
+        local To = Chest - Eye
+        local Dist = To.Length()
+        if (Dist < 0.5 || Dist > Config.GodRange) continue
+        local D = To.Normalize().Dot(Dir)
+        if (D < BestDot) continue
+        if (!CanSee(Eye, Chest)) continue
+        BestDot = D
+        Best = C
+    }
+    return Best
+}
+
+local function UpdateGodMode() {
+    if (!IsTimed("godmode")) {
+        if (TopText.Active && !LocalNuke) TopText.Active = false
+        return
+    }
+    if (TimedOver("godmode")) {
+        StopTimed("godmode")
+        SetMyGod(0)
+        TopText.Active = false
+        Notify("God mode over")
+        return
+    }
+    local Left = (Config.GodSeconds - Timed["godmode"].T.ElapsedTime()).tointeger() + 1
+    if (Left != GodLeft && !LocalNuke) {
+        GodLeft = Left
+        local Size = Renderer.DisplaySize()
+        TopText.Position = Vector2(Size.x * 0.5, Size.y * 0.11)
+        TopText.Color = Color.RGB(255, 215, 0, 255)
+        TopText.Text = "GOD MODE " + Left
+        TopText.Active = true
+    }
+    if (!IsKeyDown("LeftMouse") || GodShot.ElapsedTime() < Config.GodShotGap) return
+    local T = GodAimTarget()
+    if (!T) return
+    GodShot = Timer(true)
+    if (Game.IsHost()) HostSmiteEnt(T.Ent, T.Player)
+    else if (T.Player) SendTo(null, { Type = "smite", ID = T.Player.PlayerID.tostring() })
+}
+
+local HuntRed = Color(1.0, 0.1, 0.1, 1.0)
+
+local function UpdateHunt() {
+    if (!IsTimed("hunt")) return
+    local Target = HuntTarget ? PlayerByID(HuntTarget) : null
+    local Ent = ValidEntity(Target)
+    if (TimedOver("hunt")) {
+        StopTimed("hunt")
+        if (Ent && !IsTimed("esp")) {
+            try { Ent.SetOutline(EspClear) } catch (e) {}
+        }
+        HuntTarget = null
+        return
+    }
+    if (!Ent) return
+    if (EspTimer.HasElapsed(0.5)) {
+        try { Ent.SetOutline(HuntRed) } catch (e) {}
+    }
+    Renderer.Cylinder(Ent.Origin, EspNoAngles, 0.45, 1.9, 12, HuntRed, 3.0)
+    Renderer.Text("HUNT " + Target.Name, Ent.Origin + (Ent.Up * 2.2), HuntRed)
+}
+
+local function UpdateLocalNuke() {
+    if (!LocalNuke) return
+    local Left = Config.NukeCountdown - LocalNuke.T.ElapsedTime().tointeger()
+    if (Left <= 0) {
+        LocalNuke = null
+        TopText.Active = false
+        GodLeft = -1
+        return
+    }
+    if (Left == LocalNuke.Left) return
+    LocalNuke.Left = Left
+    local Size = Renderer.DisplaySize()
+    TopText.Position = Vector2(Size.x * 0.5, Size.y * 0.11)
+    TopText.Color = Color.RGB(255, 40, 40, 255)
+    TopText.Text = "NUKE IN " + Left
+    TopText.Active = true
+}
+
 local BombState = null
 
 local function LocalDo(Effect) {
@@ -668,6 +919,8 @@ local function LocalDo(Effect) {
     } else if (Effect == "esp") {
         StartTimed("esp", Config.EspSeconds)
         print("[TT] esp outlined " + EspApply() + " targets")
+    } else if (Effect == "godmode") {
+        StartGodMode()
     } else if (Effect == "bomb") {
         if (!BombState) BombState = { T = Timer(true), Left = Config.BombCountdown }
     }
@@ -724,6 +977,17 @@ local function OnNetwork(Name, Table, Sender) {
         HostStartNoReload(Sender, Table.Secs)
     } else if (Host && Table.Type == "ping") {
         SendTo(Sender, { Type = "pong", Sent = Table.Sent })
+    } else if (Host && Table.Type == "smite") {
+        local Target = PlayerByID(Table.ID)
+        if (Target && Sender) {
+            print("[TT] smite " + Target.Name + " by " + Sender.Name)
+            HostSmiteEnt(ValidEntity(Target), Target)
+        }
+    } else if (Table.Type == "nukewarn") {
+        StartLocalNuke()
+    } else if (Table.Type == "hunt") {
+        HuntTarget = Table.ID
+        StartTimed("hunt", Config.HuntSeconds)
     } else if (Table.Type == "local") {
         Announce(Table.Effect)
         LocalDo(Table.Effect)
@@ -789,7 +1053,10 @@ local function UpdateMovement() {
         else if (Me.Mobility != Config.SlowMobility) Me.Mobility = Config.SlowMobility
     } else if (IsTimed("zoomies")) {
         if (TimedOver("zoomies")) { StopTimed("zoomies"); Me.Mobility = 100; TellHostMobility(100, 0.0) }
-        else if (Me.Mobility != Config.ZoomiesMobility) Me.Mobility = Config.ZoomiesMobility
+        else {
+            local Want = IsTimed("godmode") ? Config.GodMobility : Config.ZoomiesMobility
+            if (Me.Mobility != Want) Me.Mobility = Want
+        }
     }
 }
 
@@ -827,12 +1094,16 @@ local function Tick() {
         RunHostMob()
         RunHostNoReload()
         RunHostGod()
+        RunHostNuke()
     }
     RunLocalGun()
     UpdateScreen()
     UpdateMovement()
     UpdateMisc()
     UpdateEsp()
+    UpdateGodMode()
+    UpdateHunt()
+    UpdateLocalNuke()
 }
 
 local function ResetAll() {
@@ -848,6 +1119,10 @@ local function ResetAll() {
     NoReload = null
     BombState = null
     WantGuns = {}
+    NukeState = null
+    LocalNuke = null
+    HuntTarget = null
+    TopText.Active = false
     Shade.Active = false
     BannerText.Active = false
     try { Game.SetIsUIDisabled(false) } catch (e) {}
@@ -938,7 +1213,11 @@ RegisterCommand(CmdNetTest, "tt_nettest", "", "Client only: check messages reach
 RegisterCommand(CmdDebug, "tt_debug", "", "Show health, weapon and host info")
 
 if (Config.GiftKeys) {
-    foreach (Key in KeyOrder) RegisterKeybind(Key, MakeKeyHandler(Key))
+    foreach (Key in KeyOrder) {
+    local Ok = false
+    try { Ok = RegisterKeybind(Key, MakeKeyHandler(Key)) } catch (e) {}
+    if (!Ok) print("[TT] could not bind key " + Key)
+}
 }
 
 print("TikTok Chaos 2 loaded - type tt_gifts for the key list")

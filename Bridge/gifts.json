@@ -1,0 +1,49 @@
+{
+  "gap_seconds": 1.2,
+  "max_repeats": 10,
+  "gifts": {
+    "Rose": "flash",
+    "TikTok": "mysterynade",
+    "Finger Heart": "heal",
+    "Doughnut": "randomgun",
+    "Confetti": "airstrike"
+  },
+  "coin_tiers": [
+    {
+      "min_coins": 1000,
+      "effect": "godmode"
+    },
+    {
+      "min_coins": 500,
+      "effect": "nuke"
+    },
+    {
+      "min_coins": 199,
+      "effect": "hunted"
+    },
+    {
+      "min_coins": 99,
+      "effect": "airstrike"
+    },
+    {
+      "min_coins": 30,
+      "effect": "randomgun"
+    },
+    {
+      "min_coins": 10,
+      "effect": "blindenemies"
+    },
+    {
+      "min_coins": 1,
+      "effect": "random"
+    }
+  ],
+  "random": [
+    "flash",
+    "mysterynade",
+    "disco",
+    "launch",
+    "smokeparty",
+    "zoomies"
+  ]
+}

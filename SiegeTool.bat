@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title Siege Heated Metal tool
 cd /d "%~dp0"
-set TOOL_VERSION=2
+set TOOL_VERSION=4
 set "DEFAULT_REPO=SirCheese56/ModsR6"
 set "INI=%~dp0SiegeTool.ini"
 set "GAME="
@@ -39,80 +39,18 @@ echo   [5] Add Windows Defender exclusion
 echo   [6] Change game folder
 echo   [7] Change where mods download from
 echo   [8] Quit
+echo   [9] Start the TikTok gift bridge
 echo.
-choice /C 12345678 /N /M "Choose 1-8: "
+choice /C 123456789 /N /M "Choose 1-9: "
 set "OPT=!ERRORLEVEL!"
 if "!OPT!"=="8" exit /b 0
+if "!OPT!"=="9" goto :bridge
 if "!OPT!"=="7" goto :setrepo
 if "!OPT!"=="6" goto :pickgame
 call :needgame
 if errorlevel 1 goto :menu
 if "!OPT!"=="1" goto :getmods
-echo.
-if /I "!REPO!"=="CHANGE_ME/CHANGE_ME" (
-    echo No mod repo set yet. Ask whoever sent you this for the GitHub repo name.
-    pause
-    goto :setrepo
-)
-if not exist "!GAME!\HeatedMetal\HeatedMetal.dll" (
-    echo Heated Metal isn't installed in this game folder. Use option 4 first.
-    pause
-    goto :menu
-)
-call :getmodssub
-pause
-goto :menu
-
-:getmodssub
-set "TMPD=%TEMP%\SiegeToolMods"
-if exist "!TMPD!\" rd /s /q "!TMPD!"
-mkdir "!TMPD!"
-echo Downloading the newest mods from github.com/!REPO! ...
-curl -L --fail -s -S -o "!TMPD!\repo.zip" "https://github.com/!REPO!/archive/refs/heads/main.zip"
-if errorlevel 1 (
-    echo Download failed. Check the repo name, that it's public, and your internet.
-    exit /b 1
-)
-tar -xf "!TMPD!\repo.zip" -C "!TMPD!"
-set "ROOT="
-for /d %%R in ("!TMPD!\*") do set "ROOT=%%R"
-if not defined ROOT (
-    echo The download didn't unpack.
-    exit /b 1
-)
-set "COUNT=0"
-if exist "!ROOT!\Quirrel\" (
-    for /d %%M in ("!ROOT!\Quirrel\*") do (
-        if exist "!GAME!\HeatedMetal\Quirrel\%%~nxM\main.nut" copy /Y "!GAME!\HeatedMetal\Quirrel\%%~nxM\main.nut" "!GAME!\HeatedMetal\Quirrel\%%~nxM\main.nut.bak" >nul
-        robocopy "%%M" "!GAME!\HeatedMetal\Quirrel\%%~nxM" /MIR /XF *.bak /R:1 /W:1 /NFL /NDL /NP /NJH /NJS >nul
-        echo   mod: %%~nxM
-        set /a COUNT+=1
-    )
-)
-set "MAPS=0"
-if exist "!ROOT!\Maps\" (
-    if not exist "!GAME!\HeatedMetal\Maps\" mkdir "!GAME!\HeatedMetal\Maps"
-    robocopy "!ROOT!\Maps" "!GAME!\HeatedMetal\Maps" /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS >nul
-    for %%W in ("!ROOT!\Maps\*.R6World") do (
-        echo   map: %%~nW
-        set /a MAPS+=1
-    )
-)
-if exist "!ROOT!\version.txt" (
-    echo.
-    type "!ROOT!\version.txt"
-    set "RV="
-    for /f "usebackq delims=" %%L in ("!ROOT!\version.txt") do if not defined RV set "RV=%%L"
-    if defined RV set "MODVER=!RV!"
-    call :saveini
-)
-rd /s /q "!TMPD!" 2>nul
-echo.
-echo Done: !COUNT! mod(s) and !MAPS! map(s) installed.
-echo Press F8 in-game to reload mods. Custom maps show up in Heated Metal's map loader.
-exit /b 0
-
-:rename
+if "!OPT!"=="2" goto :rename
 if "!OPT!"=="3" goto :launch
 if "!OPT!"=="4" goto :installhm
 if "!OPT!"=="5" goto :defender
@@ -170,7 +108,7 @@ for /f "usebackq tokens=2 delims==" %%V in (`findstr /B /C:"set TOOL_VERSION=" "
 if !RTV! LEQ !TOOL_VERSION! exit /b 0
 set "FIXFILE=!UPD!\SiegeTool.bat"
 call :fixendings
-echo SiegeTool v!RTV! is out (you have v!TOOL_VERSION!). Updating...
+echo SiegeTool v!RTV! is out, you have v!TOOL_VERSION!. Updating...
 timeout /t 1 >nul
 (copy /y "!UPD!\SiegeTool.bat" "%~f0" >nul & start "" "%~f0" updated & exit)
 
@@ -221,6 +159,11 @@ if not exist "!GAME!\HeatedMetal\HeatedMetal.dll" (
     pause
     goto :menu
 )
+call :getmodssub
+pause
+goto :menu
+
+:getmodssub
 set "TMPD=%TEMP%\SiegeToolMods"
 if exist "!TMPD!\" rd /s /q "!TMPD!"
 mkdir "!TMPD!"
@@ -228,16 +171,14 @@ echo Downloading the newest mods from github.com/!REPO! ...
 curl -L --fail -s -S -o "!TMPD!\repo.zip" "https://github.com/!REPO!/archive/refs/heads/main.zip"
 if errorlevel 1 (
     echo Download failed. Check the repo name, that it's public, and your internet.
-    pause
-    goto :menu
+    exit /b 1
 )
 tar -xf "!TMPD!\repo.zip" -C "!TMPD!"
 set "ROOT="
 for /d %%R in ("!TMPD!\*") do set "ROOT=%%R"
 if not defined ROOT (
     echo The download didn't unpack.
-    pause
-    goto :menu
+    exit /b 1
 )
 set "COUNT=0"
 if exist "!ROOT!\Quirrel\" (
@@ -248,18 +189,40 @@ if exist "!ROOT!\Quirrel\" (
         set /a COUNT+=1
     )
 )
+if exist "!ROOT!\Bridge\" (
+    robocopy "!ROOT!\Bridge" "%~dp0TikTokBridge" /E /XF my_username.txt /R:1 /W:1 /NFL /NDL /NP /NJH /NJS >nul
+    echo   TikTok bridge updated
+)
+set "MAPS=0"
 if exist "!ROOT!\Maps\" (
+    if not exist "!GAME!\HeatedMetal\Maps\" mkdir "!GAME!\HeatedMetal\Maps"
     robocopy "!ROOT!\Maps" "!GAME!\HeatedMetal\Maps" /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS >nul
-    echo   maps updated
+    for %%W in ("!ROOT!\Maps\*.R6World") do (
+        echo   map: %%~nW
+        set /a MAPS+=1
+    )
 )
 if exist "!ROOT!\version.txt" (
     echo.
     type "!ROOT!\version.txt"
+    set "RV="
+    for /f "usebackq delims=" %%L in ("!ROOT!\version.txt") do if not defined RV set "RV=%%L"
+    if defined RV set "MODVER=!RV!"
+    call :saveini
 )
 rd /s /q "!TMPD!" 2>nul
 echo.
-echo Done, !COUNT! mod^(s^) installed. Press F8 in-game to reload if the game is open.
-pause
+echo Done: !COUNT! mods and !MAPS! maps installed.
+echo Press F8 in-game to reload mods. Maps are under Custom Maps in the lobby.
+exit /b 0
+
+:bridge
+if not exist "%~dp0TikTokBridge\TikTokBridge.bat" (
+    echo The TikTok bridge isn't downloaded yet. Use option 1 first.
+    pause
+    goto :menu
+)
+start "TikTok Chaos bridge" /D "%~dp0TikTokBridge" "%~dp0TikTokBridge\TikTokBridge.bat"
 goto :menu
 
 :rename
